@@ -2,8 +2,6 @@
 
 An automated, 4-agent workflow built in Python with **Google Gemini** (`gemini-3.1-flash-lite`) that triages incoming buyer inquiries, matches them against property inventory, drafts personalized viewing emails, and enforces a QA guardrail before any message reaches a client.
 
-> **Demo Video:** *[Add your 2-minute Loom / YouTube link here]*
-
 ---
 
 ## 🎯 The Business Problem
@@ -39,7 +37,7 @@ flowchart LR
 * **Hallucination Guardrail:** A dedicated QA agent reviews the draft, and a deterministic fact check verifies every price, address, bedroom count, and viewing slot in the email against the source data (`listings.json`). Any listing the matcher invents is dropped before drafting.
 * **Human-in-the-Loop:** Approved emails are saved to `outputs/ready/`; flagged ones go to `outputs/human_review_queue/` with the reasons.
 * **Graceful "No Match" Fallback:** If 0 listings match the buyer's budget, the system avoids inventing properties and politely asks to adjust criteria.
-* **Production-Ready Design:** In production, `listings.json` is swapped for a live CRM/SQL database (e.g., PostgreSQL, Supabase, or HubSpot) and triggered via a live website webhook or Gmail.
+* **Production-Ready Design:** In production, `listings.json` is swapped for a live query to the client's CRM (HubSpot/Salesforce) or SQL database (PostgreSQL/Supabase), and the pipeline is triggered via a live website webhook or Gmail.
 
 ---
 
