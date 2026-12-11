@@ -1,0 +1,112 @@
+[
+  {
+    "id": "PROP-101",
+    "address": "42 Maplewood Ave",
+    "neighborhood": "Oakridge",
+    "price": 540000,
+    "bedrooms": 3,
+    "bathrooms": 2,
+    "sqft": 1850,
+    "status": "available",
+    "highlights": ["Renovated kitchen", "Fenced backyard", "5 min walk to Oakridge Elementary"]
+  },
+  {
+    "id": "PROP-102",
+    "address": "118 Harbor View Dr",
+    "neighborhood": "Bayside",
+    "price": 780000,
+    "bedrooms": 4,
+    "bathrooms": 3,
+    "sqft": 2400,
+    "status": "available",
+    "highlights": ["Ocean glimpse from deck", "Double garage", "Home office"]
+  },
+  {
+    "id": "PROP-103",
+    "address": "9 Cedar Lane",
+    "neighborhood": "Oakridge",
+    "price": 495000,
+    "bedrooms": 3,
+    "bathrooms": 2,
+    "sqft": 1620,
+    "status": "available",
+    "highlights": ["Quiet cul-de-sac", "New roof (2024)", "Large patio"]
+  },
+  {
+    "id": "PROP-104",
+    "address": "305 Pinecrest Blvd",
+    "neighborhood": "Downtown",
+    "price": 620000,
+    "bedrooms": 2,
+    "bathrooms": 2,
+    "sqft": 1350,
+    "status": "available",
+    "highlights": ["Modern condo", "Rooftop gym", "2 underground parking spots"]
+  },
+  {
+    "id": "PROP-105",
+    "address": "77 Willow Creek Rd",
+    "neighborhood": "Oakridge",
+    "price": 585000,
+    "bedrooms": 4,
+    "bathrooms": 2.5,
+    "sqft": 2150,
+    "status": "available",
+    "highlights": ["Open-concept living", "Finished basement", "Near parks and trails"]
+  },
+  {
+    "id": "PROP-106",
+    "address": "210 Sunset Ridge",
+    "neighborhood": "Bayside",
+    "price": 950000,
+    "bedrooms": 5,
+    "bathrooms": 4,
+    "sqft": 3200,
+    "status": "available",
+    "highlights": ["Swimming pool", "Chef's kitchen", "Smart home system"]
+  },
+  {
+    "id": "PROP-107",
+    "address": "14 Birchwood Ct",
+    "neighborhood": "Oakridge",
+    "price": 525000,
+    "bedrooms": 3,
+    "bathrooms": 2,
+    "sqft": 1750,
+    "status": "pending",
+    "highlights": ["Corner lot", "Updated bathrooms", "Wood-burning fireplace"]
+  },
+  {
+    "id": "PROP-108",
+    "address": "880 Market St, Unit 4B",
+    "neighborhood": "Downtown",
+    "price": 460000,
+    "bedrooms": 2,
+    "bathrooms": 1,
+    "sqft": 1050,
+    "status": "available",
+    "highlights": ["Walkable to transit", "In-unit laundry", "Balcony"]
+  },
+  {
+    "id": "PROP-109",
+    "address": "53 Meadowbrook Way",
+    "neighborhood": "Westfield",
+    "price": 675000,
+    "bedrooms": 4,
+    "bathrooms": 3,
+    "sqft": 2300,
+    "status": "available",
+    "highlights": ["Large backyard", "Solar panels", "EV charger in garage"]
+  },
+  {
+    "id": "PROP-110",
+    "address": "19 Riverfront Ter",
+    "neighborhood": "Bayside",
+    "price": 610000,
+    "bedrooms": 3,
+    "bathrooms": 2.5,
+    "sqft": 1900,
+    "status": "available",
+    "highlights": ["Waterfront trail access", "Quartz countertops", "Move-in ready"]
+  }
+]
