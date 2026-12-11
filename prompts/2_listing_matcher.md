@@ -6,7 +6,7 @@ Rank up to the top 3 listings for this buyer:
 - Prefer listings in the buyer's preferred_neighborhood.
 - Then prefer highlights that fit what the buyer asked for (e.g. schools, parks).
 
-For each match, copy id, address, neighborhood, price, bedrooms, and bathrooms exactly from filtered_listings.
+For each match, copy id, address, neighborhood, price, bedrooms, bathrooms, and url exactly from filtered_listings.
 Write a one-sentence why_it_fits.
 Only use listings from filtered_listings. Never invent a listing.
 

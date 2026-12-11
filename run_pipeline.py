@@ -37,6 +37,7 @@ class Match(BaseModel):
     price: int
     bedrooms: int
     bathrooms: float
+    url: str
     why_it_fits: str
 
 
@@ -109,6 +110,7 @@ def ground_matches(matcher_out: MatcherOutput, candidates: list) -> MatcherOutpu
             price=source["price"],
             bedrooms=source["bedrooms"],
             bathrooms=source["bathrooms"],
+            url=source["url"],
             why_it_fits=match.why_it_fits,
         ))
     grounded = grounded[:3]
@@ -131,6 +133,14 @@ def parse_prices(text: str) -> list[int]:
     return prices
 
 
+def parse_urls(text: str) -> list[str]:
+    """Finds web links such as https://example.com/listings/PROP-101 in the text."""
+    urls = []
+    for url in re.findall(r"https?://[^\s<>\"'()\[\]]+", text):
+        urls.append(url.rstrip(".,;:!?"))
+    return urls
+
+
 def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
                 buyer: TriageOutput) -> list[str]:
     """Hallucination guardrail: checks every price, address, bedroom count and slot
@@ -149,6 +159,14 @@ def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
     for listing in all_listings:
         if listing["address"].lower() in text.lower() and listing["id"] not in matched_ids:
             problems.append(f"Address '{listing['address']}' is not one of the matched listings.")
+
+    matched_urls = {m.url for m in matches}
+    known_urls = {listing.get("url") for listing in all_listings}
+    for url in parse_urls(text):
+        if url not in known_urls:
+            problems.append(f"Link '{url}' does not exist in listings.json.")
+        elif url not in matched_urls:
+            problems.append(f"Link '{url}' is not one of the matched listings.")
 
     allowed_bedrooms = {m.bedrooms for m in matches}
     if buyer.min_bedrooms is not None:

@@ -103,17 +103,17 @@ if run_btn:
             and (triage.get("min_bedrooms") is None or x["bedrooms"] >= triage["min_bedrooms"])
         ]
         matches = call_agent(
-            "Rank top 3 matching listings from candidates. Return JSON: matched_count, matches ([{id, address, neighborhood, price, bedrooms, why_it_fits}]), no_match_reason.",
+            "Rank top 3 matching listings from candidates. Return JSON: matched_count, matches ([{id, address, neighborhood, price, bedrooms, url, why_it_fits}]). Copy url exactly from candidates, no_match_reason.",
             {"buyer": triage, "candidates": candidates},
         )
         st.write("3️⃣ **Scheduler & Drafting Agent** writing email...")
         draft = call_agent(
-            "Available slots: Tuesday 2:00 PM, Thursday 10:00 AM, Thursday 3:30 PM. Draft a warm email with matched properties (or ask to adjust criteria if 0 matches). Return JSON: email_subject, email_body, proposed_slots.",
+            "Available slots: Tuesday 2:00 PM, Thursday 10:00 AM, Thursday 3:30 PM. Draft a warm email with matched properties, each followed by its url copied exactly as a plain link on its own line (or ask to adjust criteria if 0 matches). Return JSON: email_subject, email_body, proposed_slots.",
             {"buyer": triage, "matches": matches},
         )
         st.write("4️⃣ **QA & Guardrail Agent** verifying facts...")
         qa = call_agent(
-            "Verify all addresses, prices, and bedrooms in draft exist in matches. Return JSON: qa_status ('Approved' or 'Needs Human Review'), qa_notes, final_email ({subject, body}).",
+            "Verify all addresses, prices, bedrooms, and links (url) in draft exist in matches. Return JSON: qa_status ('Approved' or 'Needs Human Review'), qa_notes, final_email ({subject, body}).",
             {"matches": matches, "draft": draft},
         )
         elapsed = round(time.time() - t0, 1)

@@ -34,7 +34,7 @@ flowchart LR
 ## ✨ Engineering Highlights
 
 * **Strict JSON Handoffs:** Every agent outputs structured JSON, checked against a Pydantic schema, so downstream agents never parse messy free-form text.
-* **Hallucination Guardrail:** A dedicated QA agent reviews the draft, and a deterministic fact check verifies every price, address, bedroom count, and viewing slot in the email against the source data (`listings.json`). Any listing the matcher invents is dropped before drafting.
+* **Hallucination Guardrail:** A dedicated QA agent reviews the draft, and a deterministic fact check verifies every price, address, bedroom count, listing link, and viewing slot in the email against the source data (`listings.json`). Any listing the matcher invents is dropped before drafting.
 * **Human-in-the-Loop:** Approved emails are saved to `outputs/ready/`; flagged ones go to `outputs/human_review_queue/` with the reasons.
 * **Graceful "No Match" Fallback:** If 0 listings match the buyer's budget, the system avoids inventing properties and politely asks to adjust criteria.
 * **Production-Ready Design:** In production, `listings.json` is swapped for a live query to the client's CRM (HubSpot/Salesforce) or SQL database (PostgreSQL/Supabase), and the pipeline is triggered via a live website webhook or Gmail.

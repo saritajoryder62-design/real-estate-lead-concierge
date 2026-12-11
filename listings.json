@@ -1,6 +1,7 @@
 [
   {
     "id": "PROP-101",
+    "url": "https://example.com/listings/PROP-101",
     "address": "42 Maplewood Ave",
     "neighborhood": "Oakridge",
     "price": 540000,
@@ -12,6 +13,7 @@
   },
   {
     "id": "PROP-102",
+    "url": "https://example.com/listings/PROP-102",
     "address": "118 Harbor View Dr",
     "neighborhood": "Bayside",
     "price": 780000,
@@ -23,6 +25,7 @@
   },
   {
     "id": "PROP-103",
+    "url": "https://example.com/listings/PROP-103",
     "address": "9 Cedar Lane",
     "neighborhood": "Oakridge",
     "price": 495000,
@@ -34,6 +37,7 @@
   },
   {
     "id": "PROP-104",
+    "url": "https://example.com/listings/PROP-104",
     "address": "305 Pinecrest Blvd",
     "neighborhood": "Downtown",
     "price": 620000,
@@ -45,6 +49,7 @@
   },
   {
     "id": "PROP-105",
+    "url": "https://example.com/listings/PROP-105",
     "address": "77 Willow Creek Rd",
     "neighborhood": "Oakridge",
     "price": 585000,
@@ -56,6 +61,7 @@
   },
   {
     "id": "PROP-106",
+    "url": "https://example.com/listings/PROP-106",
     "address": "210 Sunset Ridge",
     "neighborhood": "Bayside",
     "price": 950000,
@@ -67,6 +73,7 @@
   },
   {
     "id": "PROP-107",
+    "url": "https://example.com/listings/PROP-107",
     "address": "14 Birchwood Ct",
     "neighborhood": "Oakridge",
     "price": 525000,
@@ -78,6 +85,7 @@
   },
   {
     "id": "PROP-108",
+    "url": "https://example.com/listings/PROP-108",
     "address": "880 Market St, Unit 4B",
     "neighborhood": "Downtown",
     "price": 460000,
@@ -89,6 +97,7 @@
   },
   {
     "id": "PROP-109",
+    "url": "https://example.com/listings/PROP-109",
     "address": "53 Meadowbrook Way",
     "neighborhood": "Westfield",
     "price": 675000,
@@ -100,6 +109,7 @@
   },
   {
     "id": "PROP-110",
+    "url": "https://example.com/listings/PROP-110",
     "address": "19 Riverfront Ter",
     "neighborhood": "Bayside",
     "price": 610000,
