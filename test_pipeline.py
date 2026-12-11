@@ -7,7 +7,7 @@ from pathlib import Path
 
 from run_pipeline import (
     DraftOutput, Match, MatcherOutput, TriageOutput,
-    check_facts, filter_listings, ground_matches, parse_prices,
+    check_facts, filter_listings, ground_matches, parse_prices, parse_urls,
 )
 
 LISTINGS = json.loads((Path(__file__).parent / "listings.json").read_text(encoding="utf-8"))
@@ -24,7 +24,7 @@ def buyer(max_budget=600000, min_bedrooms=3):
 def match_for(listing_id):
     src = next(item for item in LISTINGS if item["id"] == listing_id)
     return Match(**{k: src[k] for k in ("id", "address", "neighborhood", "price",
-                                         "bedrooms", "bathrooms")}, why_it_fits="fits")
+                                         "bedrooms", "bathrooms", "url")}, why_it_fits="fits")
 
 
 class FilterListingsTest(unittest.TestCase):
@@ -48,12 +48,15 @@ class GroundMatchesTest(unittest.TestCase):
     def test_invented_listing_dropped_and_facts_restored(self):
         candidates = filter_listings(LISTINGS, 600000, 3)
         fake = match_for("PROP-101").model_copy(update={"price": 1})
+        fake = fake.model_copy(update={"url": "https://fake.example/x"})
         invented = Match(id="PROP-999", address="1 Fake St", neighborhood="X",
-                         price=1, bedrooms=9, bathrooms=1, why_it_fits="x")
+                         price=1, bedrooms=9, bathrooms=1, url="https://fake.example/999",
+                         why_it_fits="x")
         out = ground_matches(MatcherOutput(matched_count=2, matches=[fake, invented],
                                            no_match_reason=None), candidates)
         self.assertEqual(out.matched_count, 1)
         self.assertEqual(out.matches[0].price, 540000)
+        self.assertEqual(out.matches[0].url, "https://example.com/listings/PROP-101")
 
     def test_empty_gives_reason(self):
         out = ground_matches(MatcherOutput(matched_count=0, matches=[], no_match_reason=None), [])
@@ -89,6 +92,25 @@ class CheckFactsTest(unittest.TestCase):
         problems = check_facts(self.draft("Hi", ["Friday 9:00 AM"]),
                                [match_for("PROP-101")], LISTINGS, buyer())
         self.assertTrue(any("Friday" in p for p in problems))
+
+    def test_matched_link_passes(self):
+        body = "42 Maplewood Ave: https://example.com/listings/PROP-101."
+        self.assertEqual(check_facts(self.draft(body), [match_for("PROP-101")], LISTINGS, buyer()), [])
+
+    def test_made_up_link_flagged(self):
+        body = "See https://example.com/listings/PROP-999"
+        problems = check_facts(self.draft(body), [match_for("PROP-101")], LISTINGS, buyer())
+        self.assertTrue(any("does not exist in listings.json" in p for p in problems))
+
+    def test_unmatched_link_flagged(self):
+        body = "Also see https://example.com/listings/PROP-102"
+        problems = check_facts(self.draft(body), [match_for("PROP-101")], LISTINGS, buyer())
+        self.assertTrue(any("not one of the matched listings" in p for p in problems))
+
+    def test_parse_urls(self):
+        text = "Link: https://example.com/listings/PROP-101. Or (https://example.com/listings/PROP-103)"
+        self.assertEqual(parse_urls(text), ["https://example.com/listings/PROP-101",
+                                            "https://example.com/listings/PROP-103"])
 
     def test_parse_prices(self):
         self.assertEqual(parse_prices("$540,000 or $585k"), [540000, 585000])
