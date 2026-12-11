@@ -70,7 +70,10 @@ MyFirstAgent/
    ```bash
    pip install -r requirements.txt
    ```
-2. Set your Gemini API key as the `GEMINI_API_KEY` environment variable.
+2. Create a `.env` file in the project folder with your Gemini API key (it is git-ignored):
+   ```text
+   GEMINI_API_KEY=your-key-here
+   ```
 3. From the project folder, run:
    ```bash
    python run_pipeline.py

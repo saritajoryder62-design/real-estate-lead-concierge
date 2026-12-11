@@ -182,7 +182,9 @@ def main():
     lead = load_json(lead_path)
     listings = load_json(BASE_DIR / "listings.json")
 
+    from dotenv import load_dotenv
     from google import genai
+    load_dotenv(BASE_DIR / ".env")  # Reads GEMINI_API_KEY from .env if it is there
     client = genai.Client()  # Uses GEMINI_API_KEY from your environment variables
 
     # --- AGENT 1: Intake & Triage ---
