@@ -7,6 +7,12 @@ from google.genai import types
 st.set_page_config(page_title="Real Estate Lead Concierge", page_icon="🏡", layout="wide")
 st.title("🏡 Real Estate Lead Concierge")
 st.caption("4-Agent Pipeline: Intake & Triage → Listing Matcher → Scheduler & Drafting → QA Guardrail")
+st.markdown("""
+<style>
+div[role="radiogroup"] { gap: 12px; }
+div[role="radiogroup"] label { align-items: flex-start; }
+</style>
+""", unsafe_allow_html=True)
 
 client = genai.Client()
 MODEL = "gemini-3.1-flash-lite"
