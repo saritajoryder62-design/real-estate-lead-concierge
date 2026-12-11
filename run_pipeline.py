@@ -1,27 +1,90 @@
 import json
-import os
-from google import genai
-from google.genai import types
+import re
+import sys
+from pathlib import Path
+from typing import Literal, Optional
 
-# Uses GEMINI_API_KEY from your environment variables
-client = genai.Client()
+from pydantic import BaseModel
+
+BASE_DIR = Path(__file__).parent
+PROMPTS_DIR = BASE_DIR / "prompts"
+OUTPUT_DIR = BASE_DIR / "outputs"
 MODEL = "gemini-3.1-flash-lite"
 
+# Open viewing times this week. The drafting agent may only propose these.
+AVAILABLE_SLOTS = ["Tuesday 2:00 PM", "Thursday 10:00 AM", "Thursday 3:30 PM"]
 
-def call_agent(system_prompt: str, user_input: str) -> dict:
-    """Calls Gemini and returns parsed JSON."""
+
+# --- Strict JSON handoffs: each agent must return exactly this shape ---
+
+class TriageOutput(BaseModel):
+    lead_id: str
+    name: str
+    email: str
+    priority: Literal["High", "Medium", "Low"]
+    priority_reason: str
+    max_budget: Optional[int]
+    min_bedrooms: Optional[int]
+    preferred_neighborhood: Optional[str]
+    wants_viewing: bool
+    preferred_days: Optional[str]
+
+
+class Match(BaseModel):
+    id: str
+    address: str
+    neighborhood: str
+    price: int
+    bedrooms: int
+    bathrooms: float
+    why_it_fits: str
+
+
+class MatcherOutput(BaseModel):
+    matched_count: int
+    matches: list[Match]
+    no_match_reason: Optional[str]
+
+
+class DraftOutput(BaseModel):
+    email_subject: str
+    email_body: str
+    proposed_slots: list[str]
+
+
+class QAOutput(BaseModel):
+    qa_status: Literal["Approved", "Needs Human Review"]
+    qa_notes: str
+
+
+# --- Helpers ---
+
+def load_json(path: Path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_prompt(filename: str) -> str:
+    return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
+
+
+def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel]) -> BaseModel:
+    """Calls Gemini with the agent's prompt file and checks the reply against its schema."""
+    from google.genai import types
+
     response = client.models.generate_content(
         model=MODEL,
-        contents=user_input,
+        contents=json.dumps(payload),
         config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
+            system_instruction=load_prompt(prompt_file),
             response_mime_type="application/json",
+            response_schema=schema,
         ),
     )
-    return json.loads(response.text)
+    return schema.model_validate_json(response.text)
 
 
-def filter_listings(listings: list, max_budget: int, min_bedrooms: int) -> list:
+def filter_listings(listings: list, max_budget: Optional[int], min_bedrooms: Optional[int]) -> list:
     """Deterministic filter so the AI never recommends out-of-budget or pending homes."""
     return [
         item for item in listings
@@ -31,71 +94,166 @@ def filter_listings(listings: list, max_budget: int, min_bedrooms: int) -> list:
     ]
 
 
+def ground_matches(matcher_out: MatcherOutput, candidates: list) -> MatcherOutput:
+    """Drops any match the AI invented and copies the facts back from the source listing."""
+    by_id = {item["id"]: item for item in candidates}
+    grounded = []
+    for match in matcher_out.matches:
+        source = by_id.get(match.id)
+        if source is None or any(m.id == match.id for m in grounded):
+            continue
+        grounded.append(Match(
+            id=source["id"],
+            address=source["address"],
+            neighborhood=source["neighborhood"],
+            price=source["price"],
+            bedrooms=source["bedrooms"],
+            bathrooms=source["bathrooms"],
+            why_it_fits=match.why_it_fits,
+        ))
+    grounded = grounded[:3]
+    reason = matcher_out.no_match_reason if not grounded else None
+    if not grounded and not reason:
+        reason = "No available listings fit the buyer's budget and bedroom needs."
+    return MatcherOutput(matched_count=len(grounded), matches=grounded, no_match_reason=reason)
+
+
+def parse_prices(text: str) -> list[int]:
+    """Finds dollar amounts such as $540,000 or $540k in the text."""
+    prices = []
+    for amount, suffix in re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM]?)\b", text):
+        value = float(amount.replace(",", ""))
+        if suffix.lower() == "k":
+            value *= 1_000
+        elif suffix.lower() == "m":
+            value *= 1_000_000
+        prices.append(int(value))
+    return prices
+
+
+def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
+                buyer: TriageOutput) -> list[str]:
+    """Hallucination guardrail: checks every price, address, bedroom count and slot
+    in the draft against the source data. Returns a list of problems (empty = clean)."""
+    problems = []
+    text = f"{draft.email_subject}\n{draft.email_body}"
+
+    allowed_prices = {m.price for m in matches}
+    if buyer.max_budget is not None:
+        allowed_prices.add(buyer.max_budget)
+    for price in parse_prices(text):
+        if price not in allowed_prices:
+            problems.append(f"Price ${price:,} is not in the matched listings.")
+
+    matched_ids = {m.id for m in matches}
+    for listing in all_listings:
+        if listing["address"].lower() in text.lower() and listing["id"] not in matched_ids:
+            problems.append(f"Address '{listing['address']}' is not one of the matched listings.")
+
+    allowed_bedrooms = {m.bedrooms for m in matches}
+    if buyer.min_bedrooms is not None:
+        allowed_bedrooms.add(buyer.min_bedrooms)
+    for count in re.findall(r"(\d+)[\s-]*(?:bedrooms?|beds?|br)\b", text, re.IGNORECASE):
+        if int(count) not in allowed_bedrooms:
+            problems.append(f"Bedroom count {count} is not in the matched listings.")
+
+    for slot in draft.proposed_slots:
+        if slot not in AVAILABLE_SLOTS:
+            problems.append(f"Viewing slot '{slot}' is not an available slot.")
+
+    if not matches:
+        if draft.proposed_slots:
+            problems.append("Viewing slots proposed but no property matched.")
+
+    return problems
+
+
+def save_result(result: dict) -> Path:
+    """Approved emails go to outputs/ready/, flagged ones to outputs/human_review_queue/."""
+    folder = "ready" if result["qa_status"] == "Approved" else "human_review_queue"
+    path = OUTPUT_DIR / folder / f"{result['crm_summary']['lead_id']}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return path
+
+
 def main():
-    with open("sample_lead.json", "r") as f:
-        lead = json.load(f)
-    with open("listings.json", "r") as f:
-        listings = json.load(f)
+    lead_path = Path(sys.argv[1]) if len(sys.argv) > 1 else BASE_DIR / "sample_lead.json"
+    lead = load_json(lead_path)
+    listings = load_json(BASE_DIR / "listings.json")
+
+    from dotenv import load_dotenv
+    from google import genai
+    load_dotenv(BASE_DIR / ".env")  # Reads GEMINI_API_KEY from .env if it is there
+    client = genai.Client()  # Uses GEMINI_API_KEY from your environment variables
 
     # --- AGENT 1: Intake & Triage ---
     print("1️⃣  Running Intake & Triage Agent...")
-    triage_prompt = """
-    You are a Real Estate Intake & Triage Agent.
-    Extract buyer requirements and score priority ("High", "Medium", or "Low").
-    Return JSON with keys: lead_id, name, email, priority, priority_reason,
-    max_budget (number or null), min_bedrooms (number or null),
-    preferred_neighborhood (string or null), wants_viewing (boolean), preferred_days (string or null).
-    """
-    triage_out = call_agent(triage_prompt, json.dumps(lead))
-    print(f"   Priority: {triage_out['priority']} | Budget: ${triage_out['max_budget']:,}\n")
+    # Only send the fields the agent needs (the phone number stays local).
+    triage_input = {k: lead.get(k) for k in ("lead_id", "name", "email", "message", "received_at")}
+    triage = call_agent(client, "1_intake_triage.md", triage_input, TriageOutput)
+    budget = f"${triage.max_budget:,}" if triage.max_budget is not None else "not stated"
+    print(f"   Priority: {triage.priority} | Budget: {budget}\n")
 
     # --- AGENT 2: Listing Matcher (Deterministic Filter + AI Ranking) ---
     print("2️⃣  Running Listing Matcher Agent...")
-    candidates = filter_listings(
-        listings, triage_out.get("max_budget"), triage_out.get("min_bedrooms")
-    )
-    matcher_prompt = """
-    You are a Real Estate Listing Matcher Agent.
-    Rank up to the top 3 matching listings from the filtered candidates.
-    Return JSON with keys: matched_count (number), matches (list of {id, address, neighborhood, price, bedrooms, bathrooms, why_it_fits}), no_match_reason (string or null).
-    """
-    matcher_out = call_agent(
-        matcher_prompt,
-        json.dumps({"buyer": triage_out, "filtered_listings": candidates}),
-    )
-    print(f"   Matched {matcher_out['matched_count']} properties.\n")
+    candidates = filter_listings(listings, triage.max_budget, triage.min_bedrooms)
+    if candidates:
+        ranked = call_agent(
+            client, "2_listing_matcher.md",
+            {"buyer": triage.model_dump(), "filtered_listings": candidates},
+            MatcherOutput,
+        )
+    else:
+        # Graceful "No Match" fallback: nothing to rank, so skip the AI call.
+        ranked = MatcherOutput(matched_count=0, matches=[], no_match_reason=None)
+    matcher = ground_matches(ranked, candidates)
+    print(f"   Matched {matcher.matched_count} properties.\n")
 
     # --- AGENT 3: Scheduler & Drafting ---
     print("3️⃣  Running Scheduler & Drafting Agent...")
-    drafting_prompt = """
-    You are a Real Estate Concierge & Drafting Agent.
-    Available viewing slots: Tuesday 2:00 PM, Thursday 10:00 AM, Thursday 3:30 PM.
-    Draft a warm email presenting the matched properties (or politely ask to adjust criteria if 0 matches).
-    If wants_viewing is true, propose 2 matching slots.
-    Return JSON with keys: email_subject, email_body, proposed_slots (list of strings).
-    """
-    draft_out = call_agent(
-        drafting_prompt,
-        json.dumps({"buyer": triage_out, "matches": matcher_out}),
+    draft = call_agent(
+        client, "3_scheduler_drafting.md",
+        {"buyer": triage.model_dump(), "matches": matcher.model_dump(),
+         "available_slots": AVAILABLE_SLOTS},
+        DraftOutput,
     )
-    print(f"   Drafted Subject: {draft_out['email_subject']}\n")
+    print(f"   Drafted Subject: {draft.email_subject}\n")
 
-    # --- AGENT 4: QA & Guardrail ---
+    # --- AGENT 4: QA & Guardrail (AI review + deterministic fact check) ---
     print("4️⃣  Running QA & Guardrail Agent...")
-    qa_prompt = """
-    You are a QA & Guardrail Agent.
-    Verify that every address, price, and bedroom count in the draft exists in the matched listings.
-    Return JSON with keys: qa_status ("Approved" or "Needs Human Review"), qa_notes,
-    crm_summary ({lead_name, priority, matched_property_ids}),
-    final_email ({subject, body}).
-    """
-    qa_out = call_agent(
-        qa_prompt,
-        json.dumps({"lead": triage_out, "matches": matcher_out, "draft": draft_out}),
+    qa = call_agent(
+        client, "4_qa_guardrails.md",
+        {"lead": triage.model_dump(), "matches": matcher.model_dump(),
+         "available_slots": AVAILABLE_SLOTS, "draft": draft.model_dump()},
+        QAOutput,
     )
+    fact_problems = check_facts(draft, matcher.matches, listings, triage)
+    approved = qa.qa_status == "Approved" and not fact_problems
+    notes = [qa.qa_notes] + [f"Fact check: {p}" for p in fact_problems]
 
-    print("\n✅ FINAL OUTPUT:")
-    print(json.dumps(qa_out, indent=2))
+    result = {
+        "qa_status": "Approved" if approved else "Needs Human Review",
+        "qa_notes": notes,
+        "crm_summary": {
+            "lead_id": triage.lead_id,
+            "lead_name": triage.name,
+            "priority": triage.priority,
+            "matched_property_ids": [m.id for m in matcher.matches],
+        },
+        # The checked draft is sent as-is; the QA agent never rewrites it.
+        "final_email": {
+            "to": triage.email,
+            "subject": draft.email_subject,
+            "body": draft.email_body,
+            "proposed_slots": draft.proposed_slots,
+        },
+    }
+
+    saved_to = save_result(result)
+    label = "✅ APPROVED" if approved else "🚩 NEEDS HUMAN REVIEW"
+    print(f"\n{label} (saved to {saved_to.relative_to(BASE_DIR)}):")
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

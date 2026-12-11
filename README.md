@@ -35,8 +35,9 @@ flowchart LR
 
 ## ✨ Engineering Highlights
 
-* **Strict JSON Handoffs:** Every agent outputs structured JSON so downstream agents never parse messy free-form text.
-* **Hallucination Guardrail:** A dedicated QA agent verifies every fact in the drafted email against the source database.
+* **Strict JSON Handoffs:** Every agent outputs structured JSON, checked against a Pydantic schema, so downstream agents never parse messy free-form text.
+* **Hallucination Guardrail:** A dedicated QA agent reviews the draft, and a deterministic fact check verifies every price, address, bedroom count, and viewing slot in the email against the source data (`listings.json`). Any listing the matcher invents is dropped before drafting.
+* **Human-in-the-Loop:** Approved emails are saved to `outputs/ready/`; flagged ones go to `outputs/human_review_queue/` with the reasons.
 * **Graceful "No Match" Fallback:** If 0 listings match the buyer's budget, the system avoids inventing properties and politely asks to adjust criteria.
 * **Production-Ready Design:** In production, `listings.json` is swapped for a live CRM/SQL database (e.g., PostgreSQL, Supabase, or HubSpot) and triggered via a live website webhook or Gmail.
 
@@ -48,6 +49,7 @@ flowchart LR
 ```text
 MyFirstAgent/
 ├── run_pipeline.py      # Runs all 4 agents in order and prints the final output
+├── test_pipeline.py     # Unit tests for the filter and fact-check guardrail (no API key needed)
 ├── requirements.txt     # Python packages to install
 ├── listings.json        # Mock property inventory (10 listings)
 ├── sample_lead.json     # Sample high-priority buyer inquiry
@@ -56,10 +58,9 @@ MyFirstAgent/
 │   ├── 2_listing_matcher.md
 │   ├── 3_scheduler_drafting.md
 │   └── 4_qa_guardrails.md
+├── outputs/             # Created on run: ready/ and human_review_queue/
 └── README.md
 ```
-
-> Note: `run_pipeline.py` currently has its own copy of each prompt. Editing a file in `prompts/` does not change the pipeline yet.
 
 ---
 
@@ -69,8 +70,16 @@ MyFirstAgent/
    ```bash
    pip install -r requirements.txt
    ```
-2. Set your Gemini API key as the `GEMINI_API_KEY` environment variable.
+2. Create a `.env` file in the project folder with your Gemini API key (it is git-ignored):
+   ```text
+   GEMINI_API_KEY=your-key-here
+   ```
 3. From the project folder, run:
    ```bash
    python run_pipeline.py
+   ```
+   To use a different lead, pass its file: `python run_pipeline.py my_lead.json`.
+4. Run the tests:
+   ```bash
+   python -m unittest -v
    ```
