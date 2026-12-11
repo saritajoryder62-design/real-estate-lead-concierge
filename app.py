@@ -7,6 +7,12 @@ from google.genai import types
 st.set_page_config(page_title="Real Estate Lead Concierge", page_icon="🏡", layout="wide")
 st.title("🏡 Real Estate Lead Concierge")
 st.caption("4-Agent Pipeline: Intake & Triage → Listing Matcher → Scheduler & Drafting → QA Guardrail")
+st.markdown("""
+<style>
+div[role="radiogroup"] { gap: 12px; }
+div[role="radiogroup"] label { align-items: flex-start; }
+</style>
+""", unsafe_allow_html=True)
 
 client = genai.Client()
 MODEL = "gemini-3.1-flash-lite"
@@ -16,6 +22,8 @@ if "stats" not in st.session_state:
     st.session_state.stats = {"processed": 24, "avg_sec": 4.2, "qa_rate": 96, "booked": 9}
 if "result" not in st.session_state:
     st.session_state.result = None
+if "sent_ids" not in st.session_state:
+    st.session_state.sent_ids = set()
 
 SAMPLE_INBOX = [
     {
@@ -71,8 +79,12 @@ st.divider()
 # --- SIDEBAR: Prioritized Inbox + Custom Inquiry ---
 with st.sidebar:
     st.header("📥 Prioritized Inbox")
-    choice = st.radio("Select a lead:", [item["label"] for item in SAMPLE_INBOX])
-    selected_lead = next(i["lead"] for i in SAMPLE_INBOX if i["label"] == choice)
+    labels = [
+        f"✅ {i['label']}" if i["lead"]["lead_id"] in st.session_state.sent_ids else i["label"]
+        for i in SAMPLE_INBOX
+    ]
+    choice = st.radio("Select a lead:", labels)
+    selected_lead = next(i["lead"] for i in SAMPLE_INBOX if i["label"] in choice)
 
     st.divider()
     st.subheader("✍️ Or Test Custom Inquiry")
@@ -142,5 +154,6 @@ if st.session_state.result:
         st.markdown(f"**To:** `{res['lead']['email']}` | **Subject:** {res['qa']['final_email']['subject']}")
         st.text_area("Body", res["qa"]["final_email"]["body"], height=200)
         if st.button("✅ Approve & Send Email", type="primary"):
+            st.session_state.sent_ids.add(res["lead"]["lead_id"])
             st.toast(f"Email sent to {res['lead']['email']}!", icon="✉️")
-            st.success(f"Email approved and sent to **{res['lead']['email']}**!")
+            st.rerun()
