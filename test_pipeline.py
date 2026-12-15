@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from run_pipeline import (
     DraftOutput, Match, MatcherOutput, TriageOutput,
-    ReplyOutput, SIGN_OFF, SortOutput, QAOutput, add_homes_link, add_sign_off, check_facts, filter_listings, ground_matches,
+    MAX_REWRITES, ReplyOutput, SIGN_OFF, SortOutput, QAOutput, add_homes_link, add_sign_off, check_facts, draft_until_correct, filter_listings, ground_matches,
     find_named_homes, handle_email, homes_from_ids, homes_link, parse_prices, parse_urls,
 )
 
@@ -122,6 +122,40 @@ class EmailSortingTest(unittest.TestCase):
         self.assertEqual(ids("https://example.com/listings/PROP-107"), ["PROP-107"])
         self.assertEqual(ids("19 Cedar Lane"), [])  # Not our 9 Cedar Lane
         self.assertEqual(ids("Any homes?"), [])
+
+
+class SelfCorrectionTest(unittest.TestCase):
+    def run_loop(self, *prices):
+        """The AI's first draft uses the first price, its rewrite the next one, and so on."""
+        self.payloads = []
+
+        def ask(prompt_file, payload, schema):
+            price = prices[min(len(self.payloads), len(prices) - 1)]
+            self.payloads.append(payload)
+            return DraftOutput(email_subject="Home", email_body=f"42 Maplewood Ave, {price}", proposed_slots=[])
+        return draft_until_correct(
+            ask, "p.md", {"buyer": "b"}, DraftOutput,
+            check=lambda d: check_facts(d, [match_for("PROP-101")], LISTINGS, buyer()),
+            on_step=lambda text: None)
+
+    def test_clean_draft_is_not_rewritten(self):
+        _, tries = self.run_loop("$540,000")
+        self.assertEqual(tries, [[]])
+
+    def test_problem_is_sent_back_and_fixed(self):
+        draft, tries = self.run_loop("$450,000", "$540,000")
+        self.assertIn("$540,000", draft.email_body)
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(tries[-1], [])
+        retry = self.payloads[1]
+        self.assertEqual(retry["buyer"], "b")
+        self.assertIn("$450,000", retry["previous_draft"]["email_body"])
+        self.assertIn("$450,000", retry["problems_to_fix"][0])
+
+    def test_stops_when_rewrites_run_out(self):
+        _, tries = self.run_loop("$450,000")
+        self.assertEqual(len(self.payloads), 1 + MAX_REWRITES)
+        self.assertTrue(tries[-1])
 
 
 class HomesLinkTest(unittest.TestCase):
