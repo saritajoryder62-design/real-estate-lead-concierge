@@ -1,83 +1,128 @@
 # 🏡 Multi-Agent Real Estate Lead-to-Showing Concierge
 
-An automated, 4-agent workflow built in Python with **Google Gemini** (`gemini-3.1-flash-lite`) that triages incoming buyer inquiries, matches them against property inventory, drafts personalized viewing emails, and enforces a QA guardrail before any message reaches a client.
+An agentic email workflow for a real estate office, built in Python with **Google Gemini** (`gemini-3.1-flash-lite`). It sorts incoming emails, matches buyers to homes, and drafts replies. Code checks the facts in every draft, the AI fixes its own mistakes, and a person approves before anything goes out.
+
+> **This is a portfolio demo.** The clients and listings are made up, and sending and booking are simulated.
 
 ---
 
 ## 🎯 The Business Problem
 Real estate teams lose high-intent leads when response times slip—or waste hours manually checking inventory, qualifying budgets, and drafting follow-ups.
 
-This system automates the entire **Lead-to-Showing** pipeline in under 60 seconds while keeping a **Human-in-the-Loop** approval gate for safety.
+This system reads each email, decides what should happen to it, and prepares a checked reply, with a **Human-in-the-Loop** approval step for safety.
 
 ---
 
 ## 🏗️ Multi-Agent Architecture
 
 ```mermaid
-flowchart LR
-    A[Webhook / Email Lead] --> B[1. Intake & Triage Agent]
-    B -->|Structured JSON| C[2. Listing Matcher Agent]
-    C -->|Top 3 Matches| D[3. Scheduler & Drafting Agent]
-    D -->|Draft + Slots| E[4. QA & Guardrail Agent]
-    E -->|Approved| F[CRM Summary + Ready Email]
-    E -->|Flagged| G[Human Review Queue]
+flowchart TD
+    A[Incoming email] --> S[Email Sorting Agent]
+    S -->|Buyer enquiry| B[1. Intake & Triage Agent]
+    S -->|Call request, property question,<br/>viewing change, seller| R[Short Reply Agent]
+    S -->|Complaint, legal, offer, not sure| P[A person handles it]
+    S -->|Invoice, supplier, spam| L[Left alone]
+    B --> C[2. Listing Matcher Agent]
+    C --> D[3. Scheduler & Drafting Agent]
+    D --> F{Fact check in code}
+    R --> F
+    F -->|Problems found, up to 2 rewrites| X[Same agent rewrites its draft]
+    X --> F
+    F -->|Passed, or out of rewrites| Q[4. QA & Guardrail Agent]
+    Q --> H[Admin reviews and approves]
 ```
 
 ### Agent Roles
-1. **Intake & Triage Agent:** Extracts budget, bedrooms, neighborhood, and timeline from raw inquiries, then scores priority (`High` / `Medium` / `Low`).
-2. **Listing Matcher Agent:** Filters available inventory (`listings.json`) by hard constraints (`status == "available"`, `price <= max_budget`, `bedrooms >= min_bedrooms`) and ranks the top 3 fits.
-3. **Scheduler & Drafting Agent:** Checks available viewing slots and drafts a personalized email referencing exact property highlights.
-4. **QA & Guardrail Agent:** Cross-checks the draft against the matched listings to prevent hallucinated prices, addresses, or unauthorized promises before marking it `Approved` or `Needs Human Review`.
+* **Email Sorting Agent:** Decides what kind of email it is. Complaints, legal matters, offers and unclear emails get no AI draft.
+* **1. Intake & Triage Agent:** Extracts budget, bedrooms, neighborhood, and timeline, then scores priority (`High` / `Medium` / `Low`).
+* **2. Listing Matcher Agent:** Ranks the top 3 homes. Code first filters `listings.json` by status, budget, and bedrooms.
+* **3. Scheduler & Drafting Agent:** Drafts a personal email with the matched homes and open viewing times.
+* **Short Reply Agent:** Drafts short replies to other client emails, and gives the human agent a task with anything it could not answer.
+* **4. QA & Guardrail Agent:** Reviews the draft for invented facts, unauthorized promises, and tone.
 
 ---
 
 ## ✨ Engineering Highlights
 
 * **Strict JSON Handoffs:** Every agent outputs structured JSON, checked against a Pydantic schema, so downstream agents never parse messy free-form text.
-* **Hallucination Guardrail:** A dedicated QA agent reviews the draft, and a deterministic fact check verifies every price, address, bedroom count, listing link, and viewing slot in the email against the source data (`listings.json`). Any listing the matcher invents is dropped before drafting.
-* **Human-in-the-Loop:** Approved emails are saved to `outputs/ready/`; flagged ones go to `outputs/human_review_queue/` with the reasons.
+* **Fact Check in Code:** Checks every price, address, bedroom count, listing link, and viewing slot in a draft against `listings.json`. Any listing the matcher invents is dropped before drafting.
+* **Self-Correction Loop:** If the fact check fails, the AI gets the exact problems back and rewrites its draft. After 2 rewrites, a person must fix it.
+* **Code Has the Last Word:** Words such as "formal complaint" or "lawyer" send a client's email to a person, whatever the AI decided.
+* **Human-in-the-Loop:** In the app, admin sees the client's email next to the draft. Edits are fact-checked too, and approval is blocked while the check fails. The script saves approved emails to `outputs/ready/` and flagged ones to `outputs/human_review_queue/`.
+* **Demo Mode:** Runs on saved sample replies, so the app can be tried without an API key.
 * **Graceful "No Match" Fallback:** If 0 listings match the buyer's budget, the system avoids inventing properties and politely asks to adjust criteria.
-* **Production-Ready Design:** In production, `listings.json` is swapped for a live query to the client's CRM (HubSpot/Salesforce) or SQL database (PostgreSQL/Supabase), and the pipeline is triggered via a live website webhook or Gmail.
+* **Path to Production:** In production, `listings.json` is swapped for a live query to the client's CRM (HubSpot/Salesforce) or SQL database (PostgreSQL/Supabase), and the pipeline is triggered via a live website webhook or Gmail.
+
+### Known Limits
+* The fact check confirms that each price belongs to one of the matched homes. It would miss two matched homes having their prices swapped.
+* It cannot check other claims, such as "pets are allowed". The QA agent and the person approving must catch those.
 
 ---
-
 
 ## 📁 Project Structure
 
 ```text
-MyFirstAgent/
-├── run_pipeline.py      # Runs all 4 agents in order and prints the final output
-├── test_pipeline.py     # Unit tests for the filter and fact-check guardrail (no API key needed)
-├── requirements.txt     # Python packages to install
-├── listings.json        # Mock property inventory (10 listings)
-├── sample_lead.json     # Sample high-priority buyer inquiry
-├── prompts/             # System prompt for each agent
-│   ├── 1_intake_triage.md
-│   ├── 2_listing_matcher.md
-│   ├── 3_scheduler_drafting.md
-│   └── 4_qa_guardrails.md
-├── outputs/             # Created on run: ready/ and human_review_queue/
-└── README.md
+├── app.py                 # Admin page (Streamlit)
+├── homes_page.py          # Buyer page: all matched homes on one page
+├── home_card.py           # Home card used by both pages
+├── run_pipeline.py        # The workflow, the fact check, and a command-line version
+├── prompts/               # System prompt for each agent
+├── listings.json          # Mock property inventory (10 listings)
+├── sample_lead.json       # Sample buyer email for the command line
+├── demo_replies.json      # Saved replies for demo mode
+├── live_test.py           # Scores the workflow with live Gemini
+├── live_test_emails.json  # The 20 test emails and expected results
+├── test_*.py              # Unit tests (no API key needed)
+├── requirements.txt       # Python packages to install
+└── outputs/               # Created on run (git-ignored)
 ```
 
 ---
 
 ## ▶️ How to Run
 
-1. Install the packages:
-   ```bash
-   pip install -r requirements.txt
-   ```
-2. Create a `.env` file in the project folder with your Gemini API key (it is git-ignored):
+Install the packages:
+```bash
+pip install -r requirements.txt
+```
+
+### Try the demo (no API key)
+Demo mode turns on by itself when there is no Gemini key. To force it on, set `DEMO_MODE=1`.
+```bash
+python -m streamlit run app.py
+python -m streamlit run homes_page.py --server.port 8502
+```
+Run each line in its own terminal. The second one is the buyer page that the "View all" link opens. Once it is online, set `HOMES_PAGE_URL` to its address.
+
+Emails to try:
+* **Priya Patel:** the AI gets a price wrong, then fixes it.
+* **Omar Haddad:** the AI cannot fix the price, so you must.
+* **Dan Brooks:** a complaint, so the AI writes nothing.
+
+The AI replies in demo mode are scripted samples. The fact check is real.
+
+### Use live Gemini
+1. Create a `.env` file in the project folder with your Gemini API key (it is git-ignored):
    ```text
    GEMINI_API_KEY=your-key-here
    ```
-3. From the project folder, run:
+2. Start the app as above, or run one email from the command line:
    ```bash
    python run_pipeline.py
    ```
-   To use a different lead, pass its file: `python run_pipeline.py my_lead.json`.
-4. Run the tests:
-   ```bash
-   python -m unittest -v
-   ```
+   To use a different email, pass its file: `python run_pipeline.py my_lead.json`.
+
+---
+
+## 🧪 Testing
+
+Unit tests, with no API key needed:
+```bash
+python -m unittest -v
+```
+
+Live test, which sends 20 made-up emails through Gemini and scores the results. It uses your API quota:
+```bash
+python live_test.py
+```
+It reports how many emails were sorted correctly, how many wrongly got an AI draft, and how many drafts passed the fact check.
