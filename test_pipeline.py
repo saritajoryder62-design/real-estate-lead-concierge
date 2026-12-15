@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from run_pipeline import (
     DraftOutput, Match, MatcherOutput, TriageOutput,
-    SIGN_OFF, add_homes_link, add_sign_off, check_facts, filter_listings, ground_matches,
-    homes_from_ids, homes_link, parse_prices, parse_urls,
+    ReplyOutput, SIGN_OFF, SortOutput, QAOutput, add_homes_link, add_sign_off, check_facts, filter_listings, ground_matches,
+    find_named_homes, handle_email, homes_from_ids, homes_link, parse_prices, parse_urls,
 )
 
 LISTINGS = json.loads((Path(__file__).parent / "listings.json").read_text(encoding="utf-8"))
@@ -73,6 +73,55 @@ class SignOffTest(unittest.TestCase):
         self.assertEqual(out, "Hi Sarah,\n\nHere are three homes.\n\n" + SIGN_OFF)
         self.assertIn("0800 123456578", out)
         self.assertTrue(out.endswith("The Bailey Admin Team"))
+
+
+class EmailSortingTest(unittest.TestCase):
+    def handle(self, category, message, phone=None, body="Hi"):
+        """Runs handle_email with fixed AI replies, and records which agents were used."""
+        self.used = []
+        replies = {
+            SortOutput: SortOutput(category=category, reason="r", phone=phone, preferred_time=None),
+            ReplyOutput: ReplyOutput(email_subject="Hello", email_body=body, agent_task="Call them"),
+            QAOutput: QAOutput(qa_status="Approved", qa_notes="ok"),
+        }
+
+        def ask(prompt_file, payload, schema):
+            self.used.append(prompt_file)
+            return replies[schema]
+        lead = {"lead_id": "L", "name": "T", "email": "t@example.com", "message": message}
+        return handle_email(lead, LISTINGS, ask, on_step=lambda text: None)
+
+    def test_no_draft_for_person_not_sure_or_not_client(self):
+        for category, route in (("needs_person", "person"), ("not_sure", "person"), ("not_client", "left_alone")):
+            with self.subTest(category):
+                out = self.handle(category, "Hello")
+                self.assertEqual(out["route"], route)
+                self.assertNotIn("draft", out)
+                self.assertEqual(self.used, ["0_email_sorter.md"])
+
+    def test_code_overrules_ai_on_legal_words(self):
+        out = self.handle("callback_request", "Call me or I will speak to my LAWYER")
+        self.assertEqual(out["route"], "person")
+        self.assertNotIn("draft", out)
+
+    def test_invented_phone_number_dropped(self):
+        self.assertIsNone(self.handle("callback_request", "Please call me", phone="555-0000")["sorted"].phone)
+        out = self.handle("callback_request", "Call 555-0142", phone="555-0142")
+        self.assertEqual(out["sorted"].phone, "555-0142")
+
+    def test_short_reply_is_fact_checked(self):
+        good = self.handle("property_question", "How much is 9 Cedar Lane?", body="It is $495,000.")
+        self.assertEqual(good["fact_problems"], [])
+        bad = self.handle("property_question", "How much is 9 Cedar Lane?", body="It is $459,000.")
+        self.assertTrue(any("459,000" in p for p in bad["fact_problems"]))
+
+    def test_find_named_homes(self):
+        def ids(text):
+            return [h["id"] for h in find_named_homes(text, LISTINGS)]
+        self.assertEqual(ids("Is 880 market st free?"), ["PROP-108"])
+        self.assertEqual(ids("https://example.com/listings/PROP-107"), ["PROP-107"])
+        self.assertEqual(ids("19 Cedar Lane"), [])  # Not our 9 Cedar Lane
+        self.assertEqual(ids("Any homes?"), [])
 
 
 class HomesLinkTest(unittest.TestCase):
