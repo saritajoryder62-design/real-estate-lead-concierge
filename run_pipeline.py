@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -221,6 +222,55 @@ def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
     return problems
 
 
+def run_agents(lead: dict, listings: list, ask, on_step=print) -> dict:
+    """Runs all 4 agents and the fact check. Used by this script and by app.py.
+    ask(prompt_file, payload, schema) gets one agent's reply, live or from saved demo replies."""
+    # --- AGENT 1: Intake & Triage ---
+    on_step("1️⃣  Running Intake & Triage Agent...")
+    # Only send the fields the agent needs (the phone number stays local).
+    triage_input = {k: lead.get(k) for k in ("lead_id", "name", "email", "message", "received_at")}
+    triage = ask("1_intake_triage.md", triage_input, TriageOutput)
+    budget = f"${triage.max_budget:,}" if triage.max_budget is not None else "not stated"
+    on_step(f"   Priority: {triage.priority} | Budget: {budget}\n")
+
+    # --- AGENT 2: Listing Matcher (Deterministic Filter + AI Ranking) ---
+    on_step("2️⃣  Running Listing Matcher Agent...")
+    candidates = filter_listings(listings, triage.max_budget, triage.min_bedrooms)
+    if candidates:
+        ranked = ask(
+            "2_listing_matcher.md",
+            {"buyer": triage.model_dump(), "filtered_listings": candidates},
+            MatcherOutput,
+        )
+    else:
+        # Graceful "No Match" fallback: nothing to rank, so skip the AI call.
+        ranked = MatcherOutput(matched_count=0, matches=[], no_match_reason=None)
+    matcher = ground_matches(ranked, candidates)
+    on_step(f"   Matched {matcher.matched_count} properties.\n")
+
+    # --- AGENT 3: Scheduler & Drafting ---
+    on_step("3️⃣  Running Scheduler & Drafting Agent...")
+    draft = ask(
+        "3_scheduler_drafting.md",
+        {"buyer": triage.model_dump(), "matches": matcher.model_dump(),
+         "available_slots": AVAILABLE_SLOTS},
+        DraftOutput,
+    )
+    on_step(f"   Drafted Subject: {draft.email_subject}\n")
+
+    # --- AGENT 4: QA & Guardrail (AI review + deterministic fact check) ---
+    on_step("4️⃣  Running QA & Guardrail Agent...")
+    qa = ask(
+        "4_qa_guardrails.md",
+        {"lead": triage.model_dump(), "matches": matcher.model_dump(),
+         "available_slots": AVAILABLE_SLOTS, "draft": draft.model_dump()},
+        QAOutput,
+    )
+    fact_problems = check_facts(draft, matcher.matches, listings, triage)
+    return {"triage": triage, "matcher": matcher, "draft": draft, "qa": qa,
+            "fact_problems": fact_problems}
+
+
 def save_result(result: dict) -> Path:
     """Approved emails go to outputs/ready/, flagged ones to outputs/human_review_queue/."""
     folder = "ready" if result["qa_status"] == "Approved" else "human_review_queue"
@@ -240,48 +290,9 @@ def main():
     load_dotenv(BASE_DIR / ".env")  # Reads GEMINI_API_KEY from .env if it is there
     client = genai.Client()  # Uses GEMINI_API_KEY from your environment variables
 
-    # --- AGENT 1: Intake & Triage ---
-    print("1️⃣  Running Intake & Triage Agent...")
-    # Only send the fields the agent needs (the phone number stays local).
-    triage_input = {k: lead.get(k) for k in ("lead_id", "name", "email", "message", "received_at")}
-    triage = call_agent(client, "1_intake_triage.md", triage_input, TriageOutput)
-    budget = f"${triage.max_budget:,}" if triage.max_budget is not None else "not stated"
-    print(f"   Priority: {triage.priority} | Budget: {budget}\n")
-
-    # --- AGENT 2: Listing Matcher (Deterministic Filter + AI Ranking) ---
-    print("2️⃣  Running Listing Matcher Agent...")
-    candidates = filter_listings(listings, triage.max_budget, triage.min_bedrooms)
-    if candidates:
-        ranked = call_agent(
-            client, "2_listing_matcher.md",
-            {"buyer": triage.model_dump(), "filtered_listings": candidates},
-            MatcherOutput,
-        )
-    else:
-        # Graceful "No Match" fallback: nothing to rank, so skip the AI call.
-        ranked = MatcherOutput(matched_count=0, matches=[], no_match_reason=None)
-    matcher = ground_matches(ranked, candidates)
-    print(f"   Matched {matcher.matched_count} properties.\n")
-
-    # --- AGENT 3: Scheduler & Drafting ---
-    print("3️⃣  Running Scheduler & Drafting Agent...")
-    draft = call_agent(
-        client, "3_scheduler_drafting.md",
-        {"buyer": triage.model_dump(), "matches": matcher.model_dump(),
-         "available_slots": AVAILABLE_SLOTS},
-        DraftOutput,
-    )
-    print(f"   Drafted Subject: {draft.email_subject}\n")
-
-    # --- AGENT 4: QA & Guardrail (AI review + deterministic fact check) ---
-    print("4️⃣  Running QA & Guardrail Agent...")
-    qa = call_agent(
-        client, "4_qa_guardrails.md",
-        {"lead": triage.model_dump(), "matches": matcher.model_dump(),
-         "available_slots": AVAILABLE_SLOTS, "draft": draft.model_dump()},
-        QAOutput,
-    )
-    fact_problems = check_facts(draft, matcher.matches, listings, triage)
+    out = run_agents(lead, listings, partial(call_agent, client))
+    triage, matcher, draft, qa = out["triage"], out["matcher"], out["draft"], out["qa"]
+    fact_problems = out["fact_problems"]
     approved = qa.qa_status == "Approved" and not fact_problems
     notes = [qa.qa_notes] + [f"Fact check: {p}" for p in fact_problems]
 
