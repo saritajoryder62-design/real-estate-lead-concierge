@@ -1,0 +1,64 @@
+"""Tests the admin page in demo mode. No API key needed.
+Run with: python -m unittest -v
+"""
+import os
+import unittest
+from unittest.mock import patch
+
+from streamlit.testing.v1 import AppTest
+
+
+class DemoModeTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"DEMO_MODE": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        no_ai = patch("google.genai.Client", side_effect=AssertionError("Demo mode called Gemini"))
+        no_ai.start()
+        self.addCleanup(no_ai.stop)
+        self.app = AppTest.from_file("app.py", default_timeout=60).run()
+
+    def button(self, text):
+        return next(b for b in self.app.button if text in b.label)
+
+    def body(self):
+        return next(t for t in self.app.text_area if t.label == "Body")
+
+    def run_lead(self, name):
+        radio = self.app.sidebar.radio[0]
+        radio.set_value(next(o for o in radio.options if name in o)).run()
+        self.button("Run Concierge").click().run()
+        self.assertFalse(self.app.exception)
+
+    def test_clean_leads_pass(self):
+        for name in ("Sarah", "Mark", "Alex"):
+            with self.subTest(name):
+                self.run_lead(name)
+                self.assertFalse(self.app.error)
+                self.assertTrue(self.app.success)
+                self.assertFalse(self.button("Approve").disabled)
+        self.assertEqual(self.app.metric[2].value, "3 of 3")
+
+    def test_planted_price_is_caught_then_fixed(self):
+        self.run_lead("Priya")
+        self.assertTrue(self.app.error)
+        self.assertTrue(any("$459,000" in t.value for t in self.app.main.text))
+        self.assertTrue(self.button("Approve").disabled)
+        self.body().set_value(self.body().value.replace("$459,000", "$495,000")).run()
+        self.assertFalse(self.app.error)
+        self.button("Approve").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertTrue(any(o.startswith("✅") and "Priya" in o for o in self.app.sidebar.radio[0].options))
+
+    def test_admin_edit_is_checked(self):
+        self.run_lead("Sarah")
+        self.body().set_value(self.body().value.replace("$540,000", "$400,000")).run()
+        self.assertTrue(self.app.error)
+        self.assertTrue(self.button("Approve").disabled)
+
+    def test_custom_inquiry_is_off(self):
+        self.assertTrue(self.app.sidebar.text_area[0].disabled)
+
+
+if __name__ == "__main__":
+    unittest.main()

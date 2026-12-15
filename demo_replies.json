@@ -1,0 +1,34 @@
+{
+  "LEAD-001": {
+    "1_intake_triage.md": {"lead_id": "LEAD-001", "name": "Sarah Jenkins", "email": "sarah.jenkins@example.com", "priority": "High", "priority_reason": "Pre-approved, relocating next month, and asking for a viewing.", "max_budget": 600000, "min_bedrooms": 3, "preferred_neighborhood": "Oakridge", "wants_viewing": true, "preferred_days": "Tuesday or Thursday afternoon"},
+    "2_listing_matcher.md": {"matched_count": 3, "no_match_reason": null, "matches": [
+      {"id": "PROP-101", "address": "42 Maplewood Ave", "neighborhood": "Oakridge", "price": 540000, "bedrooms": 3, "bathrooms": 2, "url": "https://example.com/listings/PROP-101", "why_it_fits": "Move-in ready Oakridge home with a renovated kitchen."},
+      {"id": "PROP-105", "address": "77 Willow Creek Rd", "neighborhood": "Oakridge", "price": 585000, "bedrooms": 4, "bathrooms": 2.5, "url": "https://example.com/listings/PROP-105", "why_it_fits": "An extra bedroom, still within budget."},
+      {"id": "PROP-103", "address": "9 Cedar Lane", "neighborhood": "Oakridge", "price": 495000, "bedrooms": 3, "bathrooms": 2, "url": "https://example.com/listings/PROP-103", "why_it_fits": "Quiet Oakridge street, well under budget."}]},
+    "3_scheduler_drafting.md": {"email_subject": "Three Oakridge homes for your move", "email_body": "Hi Sarah,\n\nCongratulations on your upcoming move! These three Oakridge homes fit your $600,000 budget:\n\n1. 42 Maplewood Ave, $540,000\nA 3-bedroom home with a renovated kitchen and a fenced backyard.\nhttps://example.com/listings/PROP-101\n\n2. 77 Willow Creek Rd, $585,000\nA 4-bedroom home with a finished basement, near parks and trails.\nhttps://example.com/listings/PROP-105\n\n3. 9 Cedar Lane, $495,000\nA 3-bedroom home on a quiet cul-de-sac with a new roof.\nhttps://example.com/listings/PROP-103\n\nWould Tuesday 2:00 PM or Thursday 3:30 PM suit you for a viewing?", "proposed_slots": ["Tuesday 2:00 PM", "Thursday 3:30 PM"]},
+    "4_qa_guardrails.md": {"qa_status": "Approved", "qa_notes": "No issues found."}
+  },
+  "LEAD-002": {
+    "1_intake_triage.md": {"lead_id": "LEAD-002", "name": "Mark Chen", "email": "mark.chen@example.com", "priority": "Medium", "priority_reason": "Clear requirements, but no rush to buy.", "max_budget": 480000, "min_bedrooms": 2, "preferred_neighborhood": "Downtown", "wants_viewing": false, "preferred_days": null},
+    "2_listing_matcher.md": {"matched_count": 1, "no_match_reason": null, "matches": [
+      {"id": "PROP-108", "address": "880 Market St, Unit 4B", "neighborhood": "Downtown", "price": 460000, "bedrooms": 2, "bathrooms": 1, "url": "https://example.com/listings/PROP-108", "why_it_fits": "A Downtown 2-bedroom within budget."}]},
+    "3_scheduler_drafting.md": {"email_subject": "A Downtown home within your budget", "email_body": "Hi Mark,\n\nThanks for getting in touch. One available home fits what you described:\n\n880 Market St, Unit 4B, $460,000\nA 2-bedroom Downtown home with a balcony and in-unit laundry, within walking distance of transit.\nhttps://example.com/listings/PROP-108\n\nIf you would like to see it, just reply and we will arrange a time.", "proposed_slots": []},
+    "4_qa_guardrails.md": {"qa_status": "Approved", "qa_notes": "No issues found."}
+  },
+  "LEAD-003": {
+    "1_intake_triage.md": {"lead_id": "LEAD-003", "name": "Alex Rivera", "email": "alex.rivera@example.com", "priority": "Low", "priority_reason": "Just browsing, with no budget or bedroom needs given.", "max_budget": null, "min_bedrooms": null, "preferred_neighborhood": null, "wants_viewing": false, "preferred_days": null},
+    "2_listing_matcher.md": {"matched_count": 3, "no_match_reason": null, "matches": [
+      {"id": "PROP-108", "address": "880 Market St, Unit 4B", "neighborhood": "Downtown", "price": 460000, "bedrooms": 2, "bathrooms": 1, "url": "https://example.com/listings/PROP-108", "why_it_fits": "Shows Downtown prices."},
+      {"id": "PROP-101", "address": "42 Maplewood Ave", "neighborhood": "Oakridge", "price": 540000, "bedrooms": 3, "bathrooms": 2, "url": "https://example.com/listings/PROP-101", "why_it_fits": "Shows Oakridge prices."},
+      {"id": "PROP-110", "address": "19 Riverfront Ter", "neighborhood": "Bayside", "price": 610000, "bedrooms": 3, "bathrooms": 2.5, "url": "https://example.com/listings/PROP-110", "why_it_fits": "Shows Bayside prices."}]},
+    "3_scheduler_drafting.md": {"email_subject": "A look at current home prices", "email_body": "Hi Alex,\n\nHappy to help you get a feel for the market. Here is one home from each of three areas:\n\n1. Downtown: 880 Market St, Unit 4B, $460,000 (2 bedrooms)\nhttps://example.com/listings/PROP-108\n\n2. Oakridge: 42 Maplewood Ave, $540,000 (3 bedrooms)\nhttps://example.com/listings/PROP-101\n\n3. Bayside: 19 Riverfront Ter, $610,000 (3 bedrooms)\nhttps://example.com/listings/PROP-110\n\nIf you tell us your budget and favourite area, we can narrow this down for you.", "proposed_slots": []},
+    "4_qa_guardrails.md": {"qa_status": "Approved", "qa_notes": "No issues found."}
+  },
+  "LEAD-004": {
+    "1_intake_triage.md": {"lead_id": "LEAD-004", "name": "Priya Patel", "email": "priya.patel@example.com", "priority": "High", "priority_reason": "Pre-approved and asking for a viewing this week.", "max_budget": 500000, "min_bedrooms": 3, "preferred_neighborhood": "Oakridge", "wants_viewing": true, "preferred_days": "Thursday morning"},
+    "2_listing_matcher.md": {"matched_count": 1, "no_match_reason": null, "matches": [
+      {"id": "PROP-103", "address": "9 Cedar Lane", "neighborhood": "Oakridge", "price": 495000, "bedrooms": 3, "bathrooms": 2, "url": "https://example.com/listings/PROP-103", "why_it_fits": "The right size and area, within budget."}]},
+    "3_scheduler_drafting.md": {"email_subject": "An Oakridge home to see this Thursday", "email_body": "Hi Priya,\n\nGreat news: we have an Oakridge home that fits your needs.\n\n9 Cedar Lane, $459,000\nA 3-bedroom home on a quiet cul-de-sac with a new roof and a large patio.\nhttps://example.com/listings/PROP-103\n\nWould Thursday 10:00 AM suit you for a viewing?", "proposed_slots": ["Thursday 10:00 AM"]},
+    "4_qa_guardrails.md": {"qa_status": "Approved", "qa_notes": "No issues found."}
+  }
+}
