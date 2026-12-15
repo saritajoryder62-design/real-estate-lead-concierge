@@ -8,12 +8,12 @@ from dotenv import load_dotenv
 from home_card import show_home, show_homes_side_by_side
 from run_pipeline import (
     AVAILABLE_SLOTS, BASE_DIR, DraftOutput, add_homes_link, add_sign_off,
-    call_agent, check_facts, homes_link, load_json, run_agents,
+    call_agent, check_facts, handle_email, homes_link, load_json,
 )
 
 st.set_page_config(page_title="Real Estate Lead Concierge", page_icon="🏡", layout="wide")
 st.title("🏡 Real Estate Lead Concierge")
-st.caption("4-Agent Pipeline: Intake & Triage → Listing Matcher → Scheduler & Drafting → QA Guardrail")
+st.caption("Email Sorting → 4-Agent Pipeline: Intake & Triage → Listing Matcher → Scheduler & Drafting → QA Guardrail")
 st.markdown("""
 <style>
 div[role="radiogroup"] { gap: 12px; }
@@ -53,7 +53,7 @@ def get_ask(lead_id: str):
 
 # --- Session State for Live Analytics & Results ---
 if "stats" not in st.session_state:
-    st.session_state.stats = {"processed": 0, "passed": 0, "last_sec": None, "booked": 0}
+    st.session_state.stats = {"processed": 0, "drafted": 0, "passed": 0, "last_sec": None, "booked": 0}
 if "result" not in st.session_state:
     st.session_state.result = None
 if "sent_ids" not in st.session_state:
@@ -88,6 +88,34 @@ SAMPLE_INBOX = [
             "message": "Pre-approved to $500,000 and ready to buy. Looking for 3 bedrooms in Oakridge. Could I view something Thursday morning?"
         }
     },
+    {
+        "label": "✉️ NEW | Tom Walker (Following up)",
+        "lead": {
+            "lead_id": "LEAD-005", "name": "Tom Walker", "email": "tom.walker@example.com",
+            "message": "Hi, I spoke to one of your agents last week and have not heard back. Could someone call me on 555-0142 after 4pm?"
+        }
+    },
+    {
+        "label": "✉️ NEW | Grace Lee (77 Willow Creek Rd)",
+        "lead": {
+            "lead_id": "LEAD-006", "name": "Grace Lee", "email": "grace.lee@example.com",
+            "message": "Is 77 Willow Creek Rd still available, and how many bedrooms does it have? Also, are pets allowed and how old is the roof?"
+        }
+    },
+    {
+        "label": "✉️ NEW | Dan Brooks (Not happy)",
+        "lead": {
+            "lead_id": "LEAD-007", "name": "Dan Brooks", "email": "dan.brooks@example.com",
+            "message": "I want to make a formal complaint. Your agent did not turn up to our viewing on Saturday and nobody has called to explain."
+        }
+    },
+    {
+        "label": "✉️ NEW | Bright Signs (Invoice)",
+        "lead": {
+            "lead_id": "LEAD-008", "name": "Bright Signs", "email": "accounts@brightsigns.example.com",
+            "message": "Please find attached invoice 2041 for six For Sale boards. Payment is due in 14 days."
+        }
+    },
 ]
 
 @st.dialog("Full email", width="large")
@@ -113,6 +141,30 @@ def show_ai_understanding(triage: dict):
             f"Preferred days: {triage.get('preferred_days') or 'Not stated'}",
         ]))
 
+EMAIL_TYPES = {
+    "buyer_enquiry": "Buyer enquiry",
+    "property_question": "Question about a property",
+    "callback_request": "Wants a call",
+    "viewing_change": "Change to a viewing",
+    "seller_enquiry": "Wants to sell",
+    "needs_person": "Needs a person",
+    "not_client": "Not a client email",
+    "not_sure": "AI is not sure",
+}
+
+def show_sorting(res: dict):
+    with st.container(border=True):
+        st.text(f"Type: {EMAIL_TYPES[res['sorted'].category]}\nWhy: {res['reason']}")
+
+def show_agent_task(res: dict):
+    """What our agent must do, because the AI cannot phone people or answer everything."""
+    with st.container(border=True):
+        st.text(res["agent_task"])
+        if res["sorted"].phone:
+            st.text(f"Call: {res['sorted'].phone}")
+        if res["sorted"].preferred_time:
+            st.text(f"When: {res['sorted'].preferred_time}")
+
 # --- 1. TOP ANALYTICS ROW ---
 stats_row = st.container()  # Filled in at the end of the script, so the numbers are up to date
 st.divider()
@@ -127,12 +179,12 @@ st.divider()
 
 # --- SIDEBAR: Prioritized Inbox + Custom Inquiry ---
 with st.sidebar:
-    st.header("📥 Prioritized Inbox")
+    st.header("📥 Inbox")
     labels = [
         f"✅ {i['label']}" if i["lead"]["lead_id"] in st.session_state.sent_ids else i["label"]
         for i in SAMPLE_INBOX
     ]
-    choice = st.radio("Select a lead:", labels)
+    choice = st.radio("Select an email:", labels)
     selected_lead = next(i["lead"] for i in SAMPLE_INBOX if i["label"] in choice)
     st.markdown("**📨 Client's email**")
     show_client_email(selected_lead)
@@ -151,20 +203,26 @@ if run_btn:
         {"lead_id": "LEAD-CUSTOM", "name": custom_name or "Guest", "email": "guest@example.com", "message": custom_msg}
         if custom_msg.strip() else selected_lead
     )
-    with st.status("Running 4-Agent Pipeline...", expanded=True) as status:
-        out = run_agents(lead, LISTINGS, get_ask(lead["lead_id"]), on_step=st.text)
+    with st.status("Reading the email...", expanded=True) as status:
+        out = handle_email(lead, LISTINGS, get_ask(lead["lead_id"]), on_step=st.text)
         elapsed = round(time.time() - t0, 1)
         status.update(label="Pipeline complete", state="complete")
 
-    # Show homes from our own listing data, in the order the matcher ranked them
-    by_id = {x["id"]: x for x in LISTINGS}
-    homes = [by_id[m.id] for m in out["matcher"].matches]
-    body = add_sign_off(add_homes_link(out["draft"].email_body, [h["id"] for h in homes]))
     stats = st.session_state.stats
     stats["processed"] += 1
-    stats["passed"] += not out["fact_problems"]
     stats["last_sec"] = elapsed
-    st.session_state.result = {**out, "run": stats["processed"], "lead": lead, "homes": homes, "body": body}
+    result = {**out, "run": stats["processed"], "lead": lead, "homes": []}
+    if "draft" in out:
+        # Show homes from our own listing data, in the order the matcher ranked them
+        by_id = {x["id"]: x for x in LISTINGS}
+        result["homes"] = [by_id[m.id] for m in out["matcher"].matches]
+        body = out["draft"].email_body
+        if out["route"] == "buyer":
+            body = add_homes_link(body, [h["id"] for h in result["homes"]])
+        result["body"] = add_sign_off(body)
+        stats["drafted"] += 1
+        stats["passed"] += not out["fact_problems"]
+    st.session_state.result = result
 
 # --- 3. VIEWING CALENDAR + DRAFTED EMAIL ---
 if st.session_state.result:
@@ -175,19 +233,36 @@ if st.session_state.result:
         show_client_email(res["lead"])
     with col_ai:
         st.subheader("🔎 What the AI Understood")
-        show_ai_understanding(res["triage"].model_dump())
+        show_sorting(res)
+        if res["route"] == "buyer":
+            show_ai_understanding(res["triage"].model_dump())
     st.divider()
 
+    # No draft: a person handles it, or it is not from a client
+    if "draft" not in res:
+        if res["route"] == "left_alone":
+            st.info("**Left alone.** This is not from a client, so the AI did not write a reply.")
+        else:
+            st.warning("**A person needs to handle this.** The AI did not write a reply.")
+        if st.button("✅ Mark as done"):
+            st.session_state.sent_ids.add(res["lead"]["lead_id"])
+            st.rerun()
+
+if st.session_state.result and "draft" in st.session_state.result:
     col_cal, col_email = st.columns([1, 2])
 
     with col_cal:
-        st.subheader("📅 Viewing Calendar")
-        st.metric("Lead Priority", res["triage"].priority)
-        slots = res["draft"].proposed_slots or AVAILABLE_SLOTS
-        picked_slot = st.radio("Proposed Viewing Slots:", slots)
-        if st.button("📆 Book Viewing Slot", use_container_width=True):
-            st.session_state.stats["booked"] += 1
-            st.success(f"Simulated booking for **{picked_slot}**. No calendar was changed.")
+        if res["route"] == "reply":
+            st.subheader("📞 Task for Agent")
+            show_agent_task(res)
+        else:
+            st.subheader("📅 Viewing Calendar")
+            st.metric("Lead Priority", res["triage"].priority)
+            slots = res["draft"].proposed_slots or AVAILABLE_SLOTS
+            picked_slot = st.radio("Proposed Viewing Slots:", slots)
+            if st.button("📆 Book Viewing Slot", use_container_width=True):
+                st.session_state.stats["booked"] += 1
+                st.success(f"Simulated booking for **{picked_slot}**. No calendar was changed.")
 
     with col_email:
         st.subheader("✉️ Drafted Email")
@@ -201,7 +276,7 @@ if st.session_state.result:
         own_link = homes_link([h["id"] for h in res["homes"]])
         on_screen = DraftOutput(email_subject=subject, email_body=body.replace(own_link, ""),
                                 proposed_slots=res["draft"].proposed_slots)
-        problems = check_facts(on_screen, res["matcher"].matches, LISTINGS, res["triage"])
+        problems = check_facts(on_screen, res["matcher"].matches, LISTINGS, res.get("triage"))
         qa = res["qa"]
         with check_result:
             if problems:
@@ -228,7 +303,7 @@ if st.session_state.result:
     homes = res.get("homes", [])
     if homes:
         st.divider()
-        st.subheader("🏘️ Matched Homes")
+        st.subheader("🏘️ Matched Homes" if res["route"] == "buyer" else "🏘️ Homes in This Email")
         show_all = f"View all {len(homes)}"
         view = show_all
         if len(homes) > 1:
@@ -240,15 +315,15 @@ if st.session_state.result:
         else:
             n = options.index(view) + 1
             show_home(n, homes[n - 1])
-        if len(homes) > 1:
+        if len(homes) > 1 and res["route"] == "buyer":
             st.link_button("🔗 Open buyer's page", homes_link([h["id"] for h in homes]))
 
 # --- Fill in the top row: real counts from this session only ---
 stats = st.session_state.stats
 with stats_row:
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Leads Processed", stats["processed"])
+    k1.metric("Emails Processed", stats["processed"])
     k2.metric("Last Run", "Demo" if DEMO_MODE else f"{stats['last_sec']}s" if stats["last_sec"] else "None yet")
-    k3.metric("Passed Fact Check", f"{stats['passed']} of {stats['processed']}")
+    k3.metric("Passed Fact Check", f"{stats['passed']} of {stats['drafted']}")
     k4.metric("Viewings (simulated)", stats["booked"])
     st.caption("Counts for this session only.")

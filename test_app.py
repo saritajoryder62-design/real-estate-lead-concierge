@@ -56,6 +56,31 @@ class DemoModeTest(unittest.TestCase):
         self.assertTrue(self.app.error)
         self.assertTrue(self.button("Approve").disabled)
 
+    def test_callback_gives_reply_and_agent_task(self):
+        self.run_lead("Tom")
+        self.assertFalse(self.app.error)
+        shown = [t.value for t in self.app.main.text]
+        self.assertIn("Call: 555-0142", shown)
+        self.assertIn("When: after 4pm", shown)
+        self.assertIn("Bailey Admin Team", self.body().value)
+
+    def test_property_question_shows_the_home(self):
+        self.run_lead("Grace")
+        self.assertFalse(self.app.error)
+        self.assertTrue(any("77 Willow Creek Rd" in m.value for m in self.app.main.markdown))
+        self.body().set_value(self.body().value.replace("4 bedrooms", "5 bedrooms")).run()
+        self.assertTrue(self.app.error)
+
+    def test_complaint_and_invoice_get_no_draft(self):
+        for name, box in (("Dan", "warning"), ("Bright Signs", "info")):
+            with self.subTest(name):
+                self.run_lead(name)
+                self.assertFalse([t for t in self.app.text_area if t.label == "Body"])
+                self.assertTrue(any("did not write a reply" in b.value for b in self.app.get(box)))
+        self.button("Mark as done").click().run()
+        self.assertTrue(any(o.startswith("✅") and "Bright" in o for o in self.app.sidebar.radio[0].options))
+        self.assertEqual(self.app.metric[2].value, "0 of 0")
+
     def test_custom_inquiry_is_off(self):
         self.assertTrue(self.app.sidebar.text_area[0].disabled)
 

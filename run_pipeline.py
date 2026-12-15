@@ -24,7 +24,35 @@ SIGN_OFF = (
 )
 
 
+# What happens to each kind of email. Anything not listed here goes to a person.
+ROUTES = {
+    "buyer_enquiry": "buyer",          # Full pipeline: match homes, draft, check
+    "property_question": "reply",      # Short reply, plus a task for the agent
+    "callback_request": "reply",
+    "viewing_change": "reply",
+    "seller_enquiry": "reply",
+    "not_client": "left_alone",        # No draft
+}
+
+# If a client's email has any of these, a person handles it, whatever the AI decided.
+PERSON_ONLY_PHRASES = ["formal complaint", "legal action", "lawyer", "tribunal", "refund", "bank account"]
+
+
 # --- Strict JSON handoffs: each agent must return exactly this shape ---
+
+class SortOutput(BaseModel):
+    category: Literal["buyer_enquiry", "property_question", "callback_request", "viewing_change",
+                      "seller_enquiry", "needs_person", "not_client", "not_sure"]
+    reason: str
+    phone: Optional[str]
+    preferred_time: Optional[str]
+
+
+class ReplyOutput(BaseModel):
+    email_subject: str
+    email_body: str
+    agent_task: str
+
 
 class TriageOutput(BaseModel):
     lead_id: str
@@ -178,14 +206,14 @@ def parse_urls(text: str) -> list[str]:
 
 
 def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
-                buyer: TriageOutput) -> list[str]:
+                buyer: Optional[TriageOutput] = None) -> list[str]:
     """Hallucination guardrail: checks every price, address, bedroom count and slot
     in the draft against the source data. Returns a list of problems (empty = clean)."""
     problems = []
     text = f"{draft.email_subject}\n{draft.email_body}"
 
     allowed_prices = {m.price for m in matches}
-    if buyer.max_budget is not None:
+    if buyer and buyer.max_budget is not None:
         allowed_prices.add(buyer.max_budget)
     for price in parse_prices(text):
         if price not in allowed_prices:
@@ -205,7 +233,7 @@ def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
             problems.append(f"Link '{url}' is not one of the matched listings.")
 
     allowed_bedrooms = {m.bedrooms for m in matches}
-    if buyer.min_bedrooms is not None:
+    if buyer and buyer.min_bedrooms is not None:
         allowed_bedrooms.add(buyer.min_bedrooms)
     for count in re.findall(r"(\d+)[\s-]*(?:bedrooms?|beds?|br)\b", text, re.IGNORECASE):
         if int(count) not in allowed_bedrooms:
@@ -271,9 +299,65 @@ def run_agents(lead: dict, listings: list, ask, on_step=print) -> dict:
             "fact_problems": fact_problems}
 
 
+def find_named_homes(text: str, listings: list) -> list:
+    """Finds our listings named in an email by street address, link, or ID."""
+    text = " ".join(text.lower().split())
+    found = []
+    for item in listings:
+        street = item["address"].split(",")[0].lower()  # "880 Market St, Unit 4B" -> "880 market st"
+        if any(re.search(rf"\b{re.escape(name)}\b", text) for name in (street, item["id"].lower())):
+            found.append(item)
+    return found
+
+
+def pick_route(sorted_email: SortOutput, message: str) -> tuple[str, str]:
+    """Decides what happens to the email. Code has the last word, not the AI.
+    Returns (route, reason)."""
+    route = ROUTES.get(sorted_email.category, "person")
+    if route in ("buyer", "reply"):
+        for phrase in PERSON_ONLY_PHRASES:
+            if phrase in message.lower():
+                return "person", f'The email mentions "{phrase}", so a person must handle it.'
+    return route, sorted_email.reason
+
+
+def handle_email(lead: dict, listings: list, ask, on_step=print) -> dict:
+    """Sorts one email, then runs the right steps for it. Used by this script and by app.py."""
+    on_step("📬  Running Email Sorting Agent...")
+    email = {k: lead.get(k) for k in ("lead_id", "name", "email", "message")}
+    sorted_email = ask("0_email_sorter.md", email, SortOutput)
+    # Keep the phone number only if the client really wrote it
+    if sorted_email.phone and sorted_email.phone not in lead["message"]:
+        sorted_email.phone = None
+    route, reason = pick_route(sorted_email, lead["message"])
+    on_step(f"   Type: {sorted_email.category} | Next step: {route}\n")
+    out = {"route": route, "reason": reason, "sorted": sorted_email}
+
+    if route == "buyer":
+        return {**out, **run_agents(lead, listings, ask, on_step)}
+    if route != "reply":
+        return out
+
+    homes = find_named_homes(lead["message"], listings)
+    matches = [Match(**{k: h[k] for k in Match.model_fields if k in h}, why_it_fits="Named in the email")
+               for h in homes]
+    on_step("✍️  Running Short Reply Agent...")
+    reply = ask("5_short_reply.md",
+                {"lead": email, "sorted": sorted_email.model_dump(), "listings": homes}, ReplyOutput)
+    on_step(f"   Drafted Subject: {reply.email_subject}\n")
+    on_step("🔎  Running QA & Guardrail Agent...")
+    qa = ask("6_short_reply_qa.md",
+             {"lead": email, "listings": homes, "draft": reply.model_dump()}, QAOutput)
+    draft = DraftOutput(email_subject=reply.email_subject, email_body=reply.email_body, proposed_slots=[])
+    return {**out, "matcher": MatcherOutput(matched_count=len(matches), matches=matches, no_match_reason=None),
+            "draft": draft, "qa": qa, "agent_task": reply.agent_task,
+            "fact_problems": check_facts(draft, matches, listings)}
+
+
 def save_result(result: dict) -> Path:
-    """Approved emails go to outputs/ready/, flagged ones to outputs/human_review_queue/."""
-    folder = "ready" if result["qa_status"] == "Approved" else "human_review_queue"
+    """Approved emails go to outputs/ready/, flagged ones to outputs/human_review_queue/,
+    and emails that need no reply from us to outputs/left_alone/."""
+    folder = {"Approved": "ready", "Left Alone": "left_alone"}.get(result["qa_status"], "human_review_queue")
     path = OUTPUT_DIR / folder / f"{result['crm_summary']['lead_id']}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -290,32 +374,47 @@ def main():
     load_dotenv(BASE_DIR / ".env")  # Reads GEMINI_API_KEY from .env if it is there
     client = genai.Client()  # Uses GEMINI_API_KEY from your environment variables
 
-    out = run_agents(lead, listings, partial(call_agent, client))
-    triage, matcher, draft, qa = out["triage"], out["matcher"], out["draft"], out["qa"]
-    fact_problems = out["fact_problems"]
-    approved = qa.qa_status == "Approved" and not fact_problems
-    notes = [qa.qa_notes] + [f"Fact check: {p}" for p in fact_problems]
+    out = handle_email(lead, listings, partial(call_agent, client))
+    sorted_email = out["sorted"]
+    if "draft" in out:
+        draft, matches = out["draft"], out["matcher"].matches
+        approved = out["qa"].qa_status == "Approved" and not out["fact_problems"]
+        status = "Approved" if approved else "Needs Human Review"
+        notes = [out["qa"].qa_notes] + [f"Fact check: {p}" for p in out["fact_problems"]]
+        # The checked draft is sent as-is, plus the fixed sign-off (and the view-all link
+        # for buyers); the QA agent never rewrites it.
+        body = draft.email_body
+        if out["route"] == "buyer":
+            body = add_homes_link(body, [m.id for m in matches])
+        final_email = {
+            "to": lead["email"],
+            "subject": draft.email_subject,
+            "body": add_sign_off(body),
+            "proposed_slots": draft.proposed_slots,
+        }
+    else:
+        # A person handles it, or it is not from a client. No email is drafted.
+        matches, final_email = [], None
+        status = "Left Alone" if out["route"] == "left_alone" else "Needs Human Review"
+        notes = [out["reason"]]
 
     result = {
-        "qa_status": "Approved" if approved else "Needs Human Review",
+        "qa_status": status,
         "qa_notes": notes,
         "crm_summary": {
-            "lead_id": triage.lead_id,
-            "lead_name": triage.name,
-            "priority": triage.priority,
-            "matched_property_ids": [m.id for m in matcher.matches],
+            "lead_id": lead["lead_id"],
+            "lead_name": lead["name"],
+            "email_type": sorted_email.category,
+            "priority": out["triage"].priority if "triage" in out else None,
+            "matched_property_ids": [m.id for m in matches],
+            "agent_task": out.get("agent_task"),
+            "call_back": {"phone": sorted_email.phone, "preferred_time": sorted_email.preferred_time},
         },
-        # The checked draft is sent as-is, plus the view-all link and fixed sign-off; the QA agent never rewrites it.
-        "final_email": {
-            "to": triage.email,
-            "subject": draft.email_subject,
-            "body": add_sign_off(add_homes_link(draft.email_body, [m.id for m in matcher.matches])),
-            "proposed_slots": draft.proposed_slots,
-        },
+        "final_email": final_email,
     }
 
     saved_to = save_result(result)
-    label = "✅ APPROVED" if approved else "🚩 NEEDS HUMAN REVIEW"
+    label = {"Approved": "✅ APPROVED", "Left Alone": "💤 LEFT ALONE"}.get(status, "🚩 NEEDS HUMAN REVIEW")
     print(f"\n{label} (saved to {saved_to.relative_to(BASE_DIR)}):")
     print(json.dumps(result, indent=2))
 
