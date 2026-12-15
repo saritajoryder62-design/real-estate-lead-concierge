@@ -24,6 +24,9 @@ SIGN_OFF = (
 )
 
 
+# How many times the AI may rewrite a draft that fails the fact check. After that, a person fixes it.
+MAX_REWRITES = 2
+
 # What happens to each kind of email. Anything not listed here goes to a person.
 ROUTES = {
     "buyer_enquiry": "buyer",          # Full pipeline: match homes, draft, check
@@ -250,6 +253,22 @@ def check_facts(draft: DraftOutput, matches: list[Match], all_listings: list,
     return problems
 
 
+def draft_until_correct(ask, prompt_file: str, payload: dict, schema, check, on_step=print):
+    """Self-correction loop: draft, check the facts, and send any problems back to the AI to fix.
+    Stops when the draft is clean or the rewrites run out.
+    Returns the last draft and the problems found in every try (the last one is the final result)."""
+    draft = ask(prompt_file, payload, schema)
+    tries = [check(draft)]
+    while tries[-1] and len(tries) <= MAX_REWRITES:
+        on_step("   Fact check failed: " + " ".join(tries[-1]))
+        on_step(f"🔁  Asking the AI to fix it (rewrite {len(tries)} of {MAX_REWRITES})...")
+        fix = {"previous_draft": draft.model_dump(), "problems_to_fix": tries[-1]}
+        draft = ask(prompt_file, {**payload, **fix}, schema)
+        tries.append(check(draft))
+    on_step("   Fact check failed: a person must fix it" if tries[-1] else "   Fact check passed")
+    return draft, tries
+
+
 def run_agents(lead: dict, listings: list, ask, on_step=print) -> dict:
     """Runs all 4 agents and the fact check. Used by this script and by app.py.
     ask(prompt_file, payload, schema) gets one agent's reply, live or from saved demo replies."""
@@ -276,17 +295,19 @@ def run_agents(lead: dict, listings: list, ask, on_step=print) -> dict:
     matcher = ground_matches(ranked, candidates)
     on_step(f"   Matched {matcher.matched_count} properties.\n")
 
-    # --- AGENT 3: Scheduler & Drafting ---
+    # --- AGENT 3: Scheduler & Drafting (with fact check and self-correction) ---
     on_step("3️⃣  Running Scheduler & Drafting Agent...")
-    draft = ask(
-        "3_scheduler_drafting.md",
+    draft, tries = draft_until_correct(
+        ask, "3_scheduler_drafting.md",
         {"buyer": triage.model_dump(), "matches": matcher.model_dump(),
          "available_slots": AVAILABLE_SLOTS},
         DraftOutput,
+        check=lambda d: check_facts(d, matcher.matches, listings, triage),
+        on_step=on_step,
     )
     on_step(f"   Drafted Subject: {draft.email_subject}\n")
 
-    # --- AGENT 4: QA & Guardrail (AI review + deterministic fact check) ---
+    # --- AGENT 4: QA & Guardrail (AI review of the final draft) ---
     on_step("4️⃣  Running QA & Guardrail Agent...")
     qa = ask(
         "4_qa_guardrails.md",
@@ -294,9 +315,8 @@ def run_agents(lead: dict, listings: list, ask, on_step=print) -> dict:
          "available_slots": AVAILABLE_SLOTS, "draft": draft.model_dump()},
         QAOutput,
     )
-    fact_problems = check_facts(draft, matcher.matches, listings, triage)
     return {"triage": triage, "matcher": matcher, "draft": draft, "qa": qa,
-            "fact_problems": fact_problems}
+            "tries": tries, "fact_problems": tries[-1]}
 
 
 def find_named_homes(text: str, listings: list) -> list:
@@ -342,16 +362,23 @@ def handle_email(lead: dict, listings: list, ask, on_step=print) -> dict:
     matches = [Match(**{k: h[k] for k in Match.model_fields if k in h}, why_it_fits="Named in the email")
                for h in homes]
     on_step("✍️  Running Short Reply Agent...")
-    reply = ask("5_short_reply.md",
-                {"lead": email, "sorted": sorted_email.model_dump(), "listings": homes}, ReplyOutput)
+
+    def as_draft(reply: ReplyOutput) -> DraftOutput:
+        return DraftOutput(email_subject=reply.email_subject, email_body=reply.email_body, proposed_slots=[])
+
+    reply, tries = draft_until_correct(
+        ask, "5_short_reply.md",
+        {"lead": email, "sorted": sorted_email.model_dump(), "listings": homes}, ReplyOutput,
+        check=lambda r: check_facts(as_draft(r), matches, listings),
+        on_step=on_step,
+    )
     on_step(f"   Drafted Subject: {reply.email_subject}\n")
     on_step("🔎  Running QA & Guardrail Agent...")
     qa = ask("6_short_reply_qa.md",
              {"lead": email, "listings": homes, "draft": reply.model_dump()}, QAOutput)
-    draft = DraftOutput(email_subject=reply.email_subject, email_body=reply.email_body, proposed_slots=[])
     return {**out, "matcher": MatcherOutput(matched_count=len(matches), matches=matches, no_match_reason=None),
-            "draft": draft, "qa": qa, "agent_task": reply.agent_task,
-            "fact_problems": check_facts(draft, matches, listings)}
+            "draft": as_draft(reply), "qa": qa, "agent_task": reply.agent_task,
+            "tries": tries, "fact_problems": tries[-1]}
 
 
 def save_result(result: dict) -> Path:
@@ -410,6 +437,8 @@ def main():
             "agent_task": out.get("agent_task"),
             "call_back": {"phone": sorted_email.phone, "preferred_time": sorted_email.preferred_time},
         },
+        # Problems the fact check found in each draft, in order. An empty list means it passed.
+        "fact_check_tries": out.get("tries", []),
         "final_email": final_email,
     }
 

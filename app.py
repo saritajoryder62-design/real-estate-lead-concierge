@@ -26,13 +26,17 @@ div[role="radiogroup"] label { align-items: flex-start; }
 load_dotenv(BASE_DIR / ".env")
 HAS_KEY = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
 DEMO_MODE = os.environ.get("DEMO_MODE", "").lower() in ("1", "true", "yes") or not HAS_KEY
-PLANTED_MISTAKE_LEAD = "LEAD-004"
+PLANTED_MISTAKES = {
+    "LEAD-004": "the wrong price in the first draft, and the rewrite that fixes it, are both scripted.",
+    "LEAD-009": "the wrong price, which the AI repeats in every rewrite, is scripted.",
+}
 LISTINGS = load_json(BASE_DIR / "listings.json")
 
 if DEMO_MODE:
     st.info(
         "**Demo mode.** The AI replies are saved samples, and nothing is sent or booked. "
-        "The fact check is real. Try Priya Patel: her saved draft has a planted price mistake."
+        "The fact check is real. Two drafts have planted price mistakes: "
+        "Priya Patel's is fixed by a rewrite, and Omar Haddad's needs you to fix it."
     )
 
 @st.cache_resource
@@ -46,9 +50,16 @@ def get_ask(lead_id: str):
         return partial(call_agent, get_client())
     replies = load_json(BASE_DIR / "demo_replies.json")[lead_id]
 
+    times_asked = {}
+
     def saved_reply(prompt_file, payload, schema):
         time.sleep(0.5)  # Short pause so each step can be seen
-        return schema.model_validate(replies[prompt_file])
+        reply = replies[prompt_file]
+        if isinstance(reply, list):  # One saved reply per try, for the self-correction loop
+            n = times_asked.get(prompt_file, 0)
+            times_asked[prompt_file] = n + 1
+            reply = reply[min(n, len(reply) - 1)]
+        return schema.model_validate(reply)
     return saved_reply
 
 # --- Session State for Live Analytics & Results ---
@@ -86,6 +97,13 @@ SAMPLE_INBOX = [
         "lead": {
             "lead_id": "LEAD-004", "name": "Priya Patel", "email": "priya.patel@example.com",
             "message": "Pre-approved to $500,000 and ready to buy. Looking for 3 bedrooms in Oakridge. Could I view something Thursday morning?"
+        }
+    },
+    {
+        "label": "🔴 HIGH | Omar Haddad ($700k, Westfield)",
+        "lead": {
+            "lead_id": "LEAD-009", "name": "Omar Haddad", "email": "omar.haddad@example.com",
+            "message": "Pre-approved up to $700,000. My family needs 4 bedrooms in Westfield. Could we view something on Tuesday?"
         }
     },
     {
@@ -155,6 +173,19 @@ EMAIL_TYPES = {
 def show_sorting(res: dict):
     with st.container(border=True):
         st.text(f"Type: {EMAIL_TYPES[res['sorted'].category]}\nWhy: {res['reason']}")
+
+def show_rewrites(tries: list):
+    """Shows what the fact check found in each draft before the AI fixed it, or ran out of tries."""
+    rewrites = len(tries) - 1
+    if not rewrites:
+        return
+    times = "once" if rewrites == 1 else f"{rewrites} times"
+    result = "needed a person" if tries[-1] else "now correct"
+    with st.expander(f"🔁 AI rewrote this draft {times}: {result}", expanded=True):
+        st.text("\n".join(
+            f"Draft {n}: {' '.join(problems) if problems else 'Passed the fact check'}"
+            for n, problems in enumerate(tries, start=1)
+        ))
 
 def show_agent_task(res: dict):
     """What our agent must do, because the AI cannot phone people or answer everything."""
@@ -289,8 +320,9 @@ if st.session_state.result and "draft" in st.session_state.result:
                 st.text(qa.qa_notes)
             else:
                 st.success("**Approved:** passed the AI review and the fact check")
-            if DEMO_MODE and res["lead"]["lead_id"] == PLANTED_MISTAKE_LEAD:
-                st.caption("Demo note: the price mistake in this draft was planted to show the fact check working.")
+            show_rewrites(res["tries"])
+            if DEMO_MODE and res["lead"]["lead_id"] in PLANTED_MISTAKES:
+                st.caption(f"Demo note: {PLANTED_MISTAKES[res['lead']['lead_id']]}")
 
         if st.button("🔍 View full email"):
             show_full_email(res["lead"]["email"], subject, body)

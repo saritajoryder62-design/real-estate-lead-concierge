@@ -24,7 +24,7 @@
     "0_email_sorter.md": {"category": "buyer_enquiry", "reason": "Gives a budget, size and area, and is ready to buy.", "phone": null, "preferred_time": null},
     "1_intake_triage.md": {"lead_id": "LEAD-004", "name": "Priya Patel", "email": "priya.patel@example.com", "priority": "High", "priority_reason": "Pre-approved and asking for a viewing this week.", "max_budget": 500000, "min_bedrooms": 3, "preferred_neighborhood": "Oakridge", "wants_viewing": true, "preferred_days": "Thursday morning"},
     "2_listing_matcher.md": {"matched_count": 1, "no_match_reason": null, "matches": [{"id": "PROP-103", "address": "9 Cedar Lane", "neighborhood": "Oakridge", "price": 495000, "bedrooms": 3, "bathrooms": 2, "url": "https://example.com/listings/PROP-103", "why_it_fits": "The right size and area, within budget."}]},
-    "3_scheduler_drafting.md": {"email_subject": "An Oakridge home to see this Thursday", "email_body": "Hi Priya,\n\nGreat news: we have an Oakridge home that fits your needs.\n\n9 Cedar Lane, $459,000\nA 3-bedroom home on a quiet cul-de-sac with a new roof and a large patio.\nhttps://example.com/listings/PROP-103\n\nWould Thursday 10:00 AM suit you for a viewing?", "proposed_slots": ["Thursday 10:00 AM"]},
+    "3_scheduler_drafting.md": [{"email_subject": "An Oakridge home to see this Thursday", "email_body": "Hi Priya,\n\nGreat news: we have an Oakridge home that fits your needs.\n\n9 Cedar Lane, $459,000\nA 3-bedroom home on a quiet cul-de-sac with a new roof and a large patio.\nhttps://example.com/listings/PROP-103\n\nWould Thursday 10:00 AM suit you for a viewing?", "proposed_slots": ["Thursday 10:00 AM"]}, {"email_subject": "An Oakridge home to see this Thursday", "email_body": "Hi Priya,\n\nGreat news: we have an Oakridge home that fits your needs.\n\n9 Cedar Lane, $495,000\nA 3-bedroom home on a quiet cul-de-sac with a new roof and a large patio.\nhttps://example.com/listings/PROP-103\n\nWould Thursday 10:00 AM suit you for a viewing?", "proposed_slots": ["Thursday 10:00 AM"]}],
     "4_qa_guardrails.md": {"qa_status": "Approved", "qa_notes": "No issues found."}
   },
   "LEAD-005": {
@@ -42,5 +42,12 @@
   },
   "LEAD-008": {
     "0_email_sorter.md": {"category": "not_client", "reason": "A supplier invoice.", "phone": null, "preferred_time": null}
+  },
+  "LEAD-009": {
+    "0_email_sorter.md": {"category": "buyer_enquiry", "reason": "Gives a budget, size and area, and wants a viewing.", "phone": null, "preferred_time": null},
+    "1_intake_triage.md": {"lead_id": "LEAD-009", "name": "Omar Haddad", "email": "omar.haddad@example.com", "priority": "High", "priority_reason": "Pre-approved and asking for a viewing.", "max_budget": 700000, "min_bedrooms": 4, "preferred_neighborhood": "Westfield", "wants_viewing": true, "preferred_days": "Tuesday"},
+    "2_listing_matcher.md": {"matched_count": 1, "no_match_reason": null, "matches": [{"id": "PROP-109", "address": "53 Meadowbrook Way", "neighborhood": "Westfield", "price": 675000, "bedrooms": 4, "bathrooms": 3, "url": "https://example.com/listings/PROP-109", "why_it_fits": "A 4-bedroom Westfield home within budget."}]},
+    "3_scheduler_drafting.md": {"email_subject": "A 4-bedroom home in Westfield", "email_body": "Hi Omar,\n\nWe have a Westfield home that fits what you are looking for.\n\n53 Meadowbrook Way, $657,000\nA 4-bedroom home with a large backyard, solar panels and an EV charger.\nhttps://example.com/listings/PROP-109\n\nWould Tuesday 2:00 PM suit you for a viewing?", "proposed_slots": ["Tuesday 2:00 PM"]},
+    "4_qa_guardrails.md": {"qa_status": "Approved", "qa_notes": "No issues found."}
   }
 }

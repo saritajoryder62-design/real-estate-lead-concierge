@@ -39,16 +39,23 @@ class DemoModeTest(unittest.TestCase):
                 self.assertFalse(self.button("Approve").disabled)
         self.assertEqual(self.app.metric[2].value, "3 of 3")
 
-    def test_planted_price_is_caught_then_fixed(self):
+    def test_ai_fixes_its_own_mistake(self):
         self.run_lead("Priya")
+        self.assertFalse(self.app.error)
+        self.assertIn("$495,000", self.body().value)
+        self.assertIn("once: now correct", self.app.main.expander[0].label)
+        self.assertFalse(self.button("Approve").disabled)
+
+    def test_person_fixes_what_ai_could_not(self):
+        self.run_lead("Omar")
         self.assertTrue(self.app.error)
-        self.assertTrue(any("$459,000" in t.value for t in self.app.main.text))
+        self.assertTrue(any("$657,000" in t.value for t in self.app.main.text))
         self.assertTrue(self.button("Approve").disabled)
-        self.body().set_value(self.body().value.replace("$459,000", "$495,000")).run()
+        self.body().set_value(self.body().value.replace("$657,000", "$675,000")).run()
         self.assertFalse(self.app.error)
         self.button("Approve").click().run()
         self.assertFalse(self.app.exception)
-        self.assertTrue(any(o.startswith("✅") and "Priya" in o for o in self.app.sidebar.radio[0].options))
+        self.assertTrue(any(o.startswith("✅") and "Omar" in o for o in self.app.sidebar.radio[0].options))
 
     def test_admin_edit_is_checked(self):
         self.run_lead("Sarah")
