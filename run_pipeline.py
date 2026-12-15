@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -13,6 +14,13 @@ MODEL = "gemini-3.1-flash-lite"
 
 # Open viewing times this week. The drafting agent may only propose these.
 AVAILABLE_SLOTS = ["Tuesday 2:00 PM", "Thursday 10:00 AM", "Thursday 3:30 PM"]
+
+# Added to every email by code, so the AI can never get the name or phone number wrong.
+CONTACT_PHONE = "0800 123456578"
+SIGN_OFF = (
+    f"Please don't hesitate to call us on {CONTACT_PHONE}.\n\n"
+    "Thanks,\nThe Bailey Admin Team"
+)
 
 
 # --- Strict JSON handoffs: each agent must return exactly this shape ---
@@ -118,6 +126,33 @@ def ground_matches(matcher_out: MatcherOutput, candidates: list) -> MatcherOutpu
     if not grounded and not reason:
         reason = "No available listings fit the buyer's budget and bedroom needs."
     return MatcherOutput(matched_count=len(grounded), matches=grounded, no_match_reason=reason)
+
+
+def homes_link(listing_ids: list[str]) -> str:
+    """Link to the buyer page (homes_page.py) that shows these homes together.
+    Set HOMES_PAGE_URL to the public address once that page is online."""
+    base = os.environ.get("HOMES_PAGE_URL") or "http://localhost:8502"
+    return f"{base.rstrip('/')}/?ids={','.join(listing_ids)}"
+
+
+def add_homes_link(body: str, listing_ids: list[str]) -> str:
+    """Adds the "view all" link. One home already has its own link, so it needs no extra one."""
+    if len(listing_ids) < 2:
+        return body
+    return f"{body.rstrip()}\n\nView all {len(listing_ids)} homes on one page:\n{homes_link(listing_ids)}"
+
+
+def homes_from_ids(ids_text: str, listings: list) -> list:
+    """Turns "PROP-101,PROP-103" from the link into listings.
+    Skips unknown, repeated, and no longer available homes. Shows 3 at most."""
+    by_id = {item["id"]: item for item in listings if item["status"] == "available"}
+    ids = dict.fromkeys(part.strip() for part in ids_text.split(","))
+    return [by_id[i] for i in ids if i in by_id][:3]
+
+
+def add_sign_off(body: str) -> str:
+    """Puts the fixed team sign-off at the end of the email."""
+    return f"{body.rstrip()}\n\n{SIGN_OFF}"
 
 
 def parse_prices(text: str) -> list[int]:
@@ -259,11 +294,11 @@ def main():
             "priority": triage.priority,
             "matched_property_ids": [m.id for m in matcher.matches],
         },
-        # The checked draft is sent as-is; the QA agent never rewrites it.
+        # The checked draft is sent as-is, plus the view-all link and fixed sign-off; the QA agent never rewrites it.
         "final_email": {
             "to": triage.email,
             "subject": draft.email_subject,
-            "body": draft.email_body,
+            "body": add_sign_off(add_homes_link(draft.email_body, [m.id for m in matcher.matches])),
             "proposed_slots": draft.proposed_slots,
         },
     }

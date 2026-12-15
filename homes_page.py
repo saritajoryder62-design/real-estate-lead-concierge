@@ -1,0 +1,24 @@
+"""Buyer page: shows the matched homes from an email link, all on one page.
+
+Runs as its own app, so buyers never reach the admin screen in app.py:
+    python -m streamlit run homes_page.py --server.port 8502
+Example link: http://localhost:8502/?ids=PROP-101,PROP-105,PROP-103
+"""
+import streamlit as st
+
+from home_card import show_homes_side_by_side
+from run_pipeline import BASE_DIR, CONTACT_PHONE, homes_from_ids, load_json
+
+st.set_page_config(page_title="Your matched homes", page_icon="🏡", layout="wide")
+st.title("🏡 Your matched homes")
+
+listings = load_json(BASE_DIR / "listings.json")
+homes = homes_from_ids(st.query_params.get("ids", ""), listings)
+
+if homes:
+    show_homes_side_by_side(homes)
+else:
+    st.info("We could not find any available homes for this link. They may have been sold.")
+
+st.divider()
+st.markdown(f"Questions, or want to book a viewing? Call the Bailey Admin Team on **{CONTACT_PHONE}**.")
