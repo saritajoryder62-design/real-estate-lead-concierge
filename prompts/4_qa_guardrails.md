@@ -9,4 +9,5 @@ Check for:
 
 If everything is accurate, set qa_status to "Approved". Otherwise, set qa_status to "Needs Human Review".
 In qa_notes, list each issue found, or write "No issues found."
+The team sign-off and phone number are added automatically later, so do not flag a missing sign-off.
 Do not rewrite the email.

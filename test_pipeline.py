@@ -2,12 +2,15 @@
 Run with: python -m unittest -v
 """
 import json
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from run_pipeline import (
     DraftOutput, Match, MatcherOutput, TriageOutput,
-    check_facts, filter_listings, ground_matches, parse_prices, parse_urls,
+    SIGN_OFF, add_homes_link, add_sign_off, check_facts, filter_listings, ground_matches,
+    homes_from_ids, homes_link, parse_prices, parse_urls,
 )
 
 LISTINGS = json.loads((Path(__file__).parent / "listings.json").read_text(encoding="utf-8"))
@@ -62,6 +65,35 @@ class GroundMatchesTest(unittest.TestCase):
         out = ground_matches(MatcherOutput(matched_count=0, matches=[], no_match_reason=None), [])
         self.assertEqual(out.matched_count, 0)
         self.assertTrue(out.no_match_reason)
+
+
+class SignOffTest(unittest.TestCase):
+    def test_sign_off_added_once_at_end(self):
+        out = add_sign_off("Hi Sarah,\n\nHere are three homes.\n\n")
+        self.assertEqual(out, "Hi Sarah,\n\nHere are three homes.\n\n" + SIGN_OFF)
+        self.assertIn("0800 123456578", out)
+        self.assertTrue(out.endswith("The Bailey Admin Team"))
+
+
+class HomesLinkTest(unittest.TestCase):
+    def test_link_uses_public_address_when_set(self):
+        with patch.dict(os.environ, {"HOMES_PAGE_URL": "https://homes.example.com/"}):
+            self.assertEqual(homes_link(["PROP-101", "PROP-103"]),
+                             "https://homes.example.com/?ids=PROP-101,PROP-103")
+
+    def test_link_added_only_for_two_or_more_homes(self):
+        self.assertEqual(add_homes_link("Hi", []), "Hi")
+        self.assertEqual(add_homes_link("Hi", ["PROP-101"]), "Hi")
+        self.assertIn("View all 2 homes", add_homes_link("Hi", ["PROP-101", "PROP-103"]))
+
+    def test_ids_keep_order_and_skip_bad_ones(self):
+        # PROP-999 does not exist, PROP-107 is pending, PROP-103 is repeated
+        homes = homes_from_ids("PROP-103, PROP-999,PROP-107,PROP-103,PROP-101", LISTINGS)
+        self.assertEqual([h["id"] for h in homes], ["PROP-103", "PROP-101"])
+
+    def test_three_homes_at_most_and_empty_link(self):
+        self.assertEqual(len(homes_from_ids("PROP-101,PROP-102,PROP-103,PROP-104", LISTINGS)), 3)
+        self.assertEqual(homes_from_ids("", LISTINGS), [])
 
 
 class CheckFactsTest(unittest.TestCase):
