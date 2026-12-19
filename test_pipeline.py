@@ -3,13 +3,15 @@ Run with: python -m unittest -v
 """
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from run_pipeline import (
     DraftOutput, Match, MatcherOutput, TriageOutput,
-    MAX_REWRITES, ReplyOutput, SIGN_OFF, SortOutput, QAOutput, add_homes_link, add_sign_off, check_facts, draft_until_correct, filter_listings, ground_matches,
+    MAX_REWRITES, ReplyOutput, SIGN_OFF, SortOutput, QAOutput, add_homes_link, add_sign_off, call_agent, check_facts, draft_until_correct, filter_listings, ground_matches,
     find_named_homes, handle_email, homes_from_ids, homes_link, parse_prices, parse_urls,
 )
 
@@ -229,6 +231,32 @@ class CheckFactsTest(unittest.TestCase):
 
     def test_parse_prices(self):
         self.assertEqual(parse_prices("$540,000 or $585k"), [540000, 585000])
+
+
+class UsageLogTest(unittest.TestCase):
+    def call(self, log, text='{"qa_status": "Approved", "qa_notes": "ok"}'):
+        usage = SimpleNamespace(prompt_token_count=100, cached_content_token_count=None,
+                                candidates_token_count=20, thoughts_token_count=5)
+        client = Mock()
+        client.models.generate_content.return_value = SimpleNamespace(text=text, usage_metadata=usage)
+        with patch("run_pipeline.USAGE_LOG", log):
+            return call_agent(client, "5_short_reply.md", {"body": "private words"}, QAOutput)
+
+    def test_logs_tokens_only_even_for_a_bad_reply(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "outputs" / "usage.jsonl"
+            self.call(log)
+            with self.assertRaises(ValueError):
+                self.call(log, text="not json")
+            lines = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(set(lines[0]), {"at", "model", "input", "cached", "output"})
+        self.assertEqual([lines[0][k] for k in ("input", "cached", "output")], [100, 0, 25])
+
+    def test_failed_write_does_not_stop_the_email(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # A folder cannot be opened as a file, so the write fails.
+            self.assertEqual(self.call(Path(folder)).qa_status, "Approved")
 
 
 if __name__ == "__main__":
