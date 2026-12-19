@@ -1,6 +1,6 @@
 # 🏡 Multi-Agent Real Estate Lead-to-Showing Concierge
 
-An agentic email workflow for a real estate office, built in Python with **Google Gemini** (`gemini-3.1-flash-lite`). It sorts incoming emails, matches buyers to homes, and drafts replies. Code checks the facts in every draft, the AI fixes its own mistakes, and a person approves before anything goes out.
+An agentic email workflow for a real estate office, built in Python. Each agent can use **Google Gemini**, **OpenRouter** or a local **Ollama** model. It sorts incoming emails, matches buyers to homes, and drafts replies. Code checks the facts in every draft, the AI fixes its own mistakes, and a person approves before anything goes out. Listings and a log of every run can be kept in **Google Sheets**.
 
 > **This is a portfolio demo.** The clients and listings are made up, and sending and booking are simulated.
 
@@ -29,13 +29,15 @@ flowchart TD
     F -->|Problems found, up to 2 rewrites| X[Same agent rewrites its draft]
     X --> F
     F -->|Passed, or out of rewrites| Q[4. QA & Guardrail Agent]
-    Q --> H[Admin reviews and approves]
+    Q --> H[Admin edits, approves or rejects]
+    H -.-> G[(Google Sheet, optional:<br/>listings, run log, approvals)]
+    G -.->|Listings| C
 ```
 
 ### Agent Roles
 * **Email Sorting Agent:** Decides what kind of email it is. Complaints, legal matters, offers and unclear emails get no AI draft.
 * **1. Intake & Triage Agent:** Extracts budget, bedrooms, neighborhood, and timeline, then scores priority (`High` / `Medium` / `Low`).
-* **2. Listing Matcher Agent:** Ranks the top 3 homes. Code first filters `listings.json` by status, budget, and bedrooms.
+* **2. Listing Matcher Agent:** Ranks the top 3 homes. Code first filters the listings by status, budget, and bedrooms.
 * **3. Scheduler & Drafting Agent:** Drafts a personal email with the matched homes and open viewing times.
 * **Short Reply Agent:** Drafts short replies to other client emails, and gives the human agent a task with anything it could not answer.
 * **4. QA & Guardrail Agent:** Reviews the draft for invented facts, unauthorized promises, and tone.
@@ -45,17 +47,22 @@ flowchart TD
 ## ✨ Engineering Highlights
 
 * **Strict JSON Handoffs:** Every agent outputs structured JSON, checked against a Pydantic schema, so downstream agents never parse messy free-form text.
-* **Fact Check in Code:** Checks every price, address, bedroom count, listing link, and viewing slot in a draft against `listings.json`. Any listing the matcher invents is dropped before drafting.
+* **Fact Check in Code:** Checks every price, address, bedroom count, listing link, and viewing slot in a draft against the listings. Any listing the matcher invents is dropped before drafting.
 * **Self-Correction Loop:** If the fact check fails, the AI gets the exact problems back and rewrites its draft. After 2 rewrites, a person must fix it.
 * **Code Has the Last Word:** Words such as "formal complaint" or "lawyer" send a client's email to a person, whatever the AI decided.
-* **Human-in-the-Loop:** In the app, admin sees the client's email next to the draft. Edits are fact-checked too, and approval is blocked while the check fails. The script saves approved emails to `outputs/ready/` and flagged ones to `outputs/human_review_queue/`.
+* **Model Routing with Fallbacks:** Simple agents use cheap models and drafting uses stronger ones. If a model fails, the next one is tried.
+* **Privacy Rule:** Real client emails go only to models set up as private. If there is none, the run stops.
+* **Run Log and Approval Queue:** With Google Sheets set up, every run is logged with its draft, check results, models, tokens, cost and time. Staff can edit, approve or reject waiting drafts later on the admin page.
+* **Cost Tracking:** The admin page shows the average AI cost per 1,000 emails in NZ dollars.
+* **Human-in-the-Loop:** In the app, admin sees the client's email next to the draft. Edits are fact-checked too, and approval is blocked while the check fails. The script saves approved emails to `outputs/ready/` and flagged ones to `outputs/human_review_queue/`. Emails that need no reply go to `outputs/left_alone/`.
 * **Demo Mode:** Runs on saved sample replies, so the app can be tried without an API key.
 * **Graceful "No Match" Fallback:** If 0 listings match the buyer's budget, the system avoids inventing properties and politely asks to adjust criteria.
-* **Path to Production:** In production, `listings.json` is swapped for a live query to the client's CRM (HubSpot/Salesforce) or SQL database (PostgreSQL/Supabase), and the pipeline is triggered via a live website webhook or Gmail.
+* **Path to Production:** Google Sheets already replaces `listings.json` when it is set up. In production, it could be swapped for a live query to the client's CRM (HubSpot/Salesforce) or SQL database (PostgreSQL/Supabase), and the pipeline could be triggered via a live website webhook or Gmail.
 
 ### Known Limits
 * The fact check confirms that each price belongs to one of the matched homes. It would miss two matched homes having their prices swapped.
 * It cannot check other claims, such as "pets are allowed". The QA agent and the person approving must catch those.
+* The unit tests use stand-ins for Google Sheets and OpenRouter, so they do not prove the live connections work.
 
 ---
 
@@ -90,7 +97,7 @@ pip install -r requirements.txt
 ```
 
 ### Try the demo (no API key)
-Demo mode turns on by itself when there is no Gemini key. To force it on, set `DEMO_MODE=1`.
+Demo mode turns on by itself when no AI provider is set up. To force it on, set `DEMO_MODE=1`.
 ```bash
 python -m streamlit run app.py
 python -m streamlit run homes_page.py --server.port 8502
@@ -102,7 +109,7 @@ Emails to try:
 * **Omar Haddad:** the AI cannot fix the price, so you must.
 * **Dan Brooks:** a complaint, so the AI writes nothing.
 
-The AI replies in demo mode are scripted samples. The fact check is real.
+The AI replies in demo mode are scripted samples. The fact check is real. Demo mode always uses the homes in `listings.json`.
 
 ### Use live Gemini
 1. Create a `.env` file in the project folder with your Gemini API key (it is git-ignored):
@@ -128,7 +135,7 @@ Models are listed in `model_router.py`. Sorting, triage, matching and guardrails
 
 **Privacy rule:** Google can review prompts sent to free Gemini keys. Real emails therefore skip free models, and OpenRouter is told to use only providers that do not collect data. If no private model is set up, the run stops.
 
-**Cost:** each run logs its tokens, cost in NZ dollars and time. Prices are in US dollars, so set `USD_TO_NZD` in `.env` to change the exchange rate (default 1.87). OpenRouter reports its real cost. Gemini cost is an estimate at the paid price, even on a free key, and local models cost 0. The cost is blank if a Gemini model has no price in `GEMINI_PRICES`.
+**Cost:** each run logs its tokens, cost in NZ dollars and time. Prices are in US dollars, so set `USD_TO_NZD` in `.env` to change the exchange rate (default 1.87). OpenRouter reports its real cost. Gemini cost is an estimate at the paid price, even on a free key, and local models cost 0. The cost is blank if any reply has no known price, such as a Gemini model missing from `GEMINI_PRICES`. The average above the approval queue skips demo runs and runs with no cost.
 
 ### Store listings and runs in Google Sheets
 1. In Google Cloud, create a project and turn on the **Google Sheets API**.
@@ -146,7 +153,7 @@ Models are listed in `model_router.py`. Sorting, triage, matching and guardrails
 
 Run this command again after an update. It adds any new columns and keeps your rows.
 
-The admin page then shows the approval queue. In the `Properties` tab, separate highlights with `;`. Do not move or rename columns.
+Both pages then read homes from the `Properties` tab, and changes show within about a minute. The admin page also shows the approval queue, with every run from the `Agent_Runs` tab. In the `Properties` tab, separate highlights with `;`. Do not move or rename columns.
 
 ---
 
@@ -172,7 +179,7 @@ Unit tests, with no API key needed:
 python -m unittest -v
 ```
 
-Live test, which sends 20 made-up emails through Gemini and scores the results. It uses your API quota:
+Live test, which sends 20 made-up emails through Gemini and scores the results. It needs a Gemini key, uses your API quota, and does not test the other models:
 ```bash
 python live_test.py
 ```
