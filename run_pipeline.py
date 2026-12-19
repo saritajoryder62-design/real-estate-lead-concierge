@@ -19,7 +19,7 @@ MODEL = "gemini-3.1-flash-lite"
 AVAILABLE_SLOTS = ["Tuesday 2:00 PM", "Thursday 10:00 AM", "Thursday 3:30 PM"]
 
 # Added to every email by code, so the AI can never get the name or phone number wrong.
-CONTACT_PHONE = "0800 123456578"
+CONTACT_PHONE = "0800 000 000"  # Placeholder: use the agency's real number before going live
 SIGN_OFF = (
     f"Please don't hesitate to call us on {CONTACT_PHONE}.\n\n"
     "Thanks,\nThe Bailey Admin Team"

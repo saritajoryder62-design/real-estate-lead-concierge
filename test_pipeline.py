@@ -73,7 +73,7 @@ class SignOffTest(unittest.TestCase):
     def test_sign_off_added_once_at_end(self):
         out = add_sign_off("Hi Sarah,\n\nHere are three homes.\n\n")
         self.assertEqual(out, "Hi Sarah,\n\nHere are three homes.\n\n" + SIGN_OFF)
-        self.assertIn("0800 123456578", out)
+        self.assertIn("0800 000 000", out)
         self.assertTrue(out.endswith("The Bailey Admin Team"))
 
 

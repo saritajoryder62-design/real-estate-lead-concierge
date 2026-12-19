@@ -5,7 +5,10 @@ import os
 import unittest
 from unittest.mock import patch
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
+
+from run_pipeline import BASE_DIR, load_json
 
 
 class BuyerPageTest(unittest.TestCase):
@@ -38,6 +41,22 @@ class BuyerPageTest(unittest.TestCase):
         homes, notes = self.open_page(demo="")
         self.assertFalse(homes)
         self.assertIn("could not find", notes[0])
+
+    def test_listing_button_only_for_real_links(self):
+        def buttons():
+            app = AppTest.from_file("homes_page.py", default_timeout=60)
+            app.query_params["ids"] = "PROP-101,PROP-105"
+            app.run()
+            self.assertFalse(app.exception)
+            return [b.proto.url for b in app.get("link_button")]
+        homes = load_json(BASE_DIR / "listings.json")
+        homes[0]["url"] = "https://agency.test/42-maplewood-ave"
+        with patch.dict(os.environ, {"DEMO_MODE": "1", "GOOGLE_SHEET_ID": ""}):
+            self.assertEqual(buttons(), [])
+            with patch("run_pipeline.load_json", return_value=homes):
+                st.cache_data.clear()
+                self.assertEqual(buttons(), ["https://agency.test/42-maplewood-ave"])
+        st.cache_data.clear()
 
 
 if __name__ == "__main__":

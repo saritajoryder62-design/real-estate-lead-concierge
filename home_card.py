@@ -9,7 +9,8 @@ def show_home(number: int, home: dict):
         st.markdown(f"\\${home['price']:,}")
         st.markdown(f"{home['bedrooms']} bed, {home['bathrooms']} bath, {home['sqft']:,} sqft")
         st.markdown("\n".join(f"- {h}" for h in home["highlights"]))
-        st.link_button("Open listing", home["url"])
+        if "://example.com/" not in home["url"]:  # The sample homes have no real listing page
+            st.link_button("Open listing", home["url"])
 
 
 def show_homes_side_by_side(homes: list):
