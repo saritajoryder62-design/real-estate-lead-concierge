@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
@@ -11,6 +12,7 @@ from pydantic import BaseModel
 BASE_DIR = Path(__file__).parent
 PROMPTS_DIR = BASE_DIR / "prompts"
 OUTPUT_DIR = BASE_DIR / "outputs"
+USAGE_LOG = OUTPUT_DIR / "usage.jsonl"
 MODEL = "gemini-3.1-flash-lite"
 
 # Open viewing times this week. The drafting agent may only propose these.
@@ -109,6 +111,26 @@ def load_prompt(filename: str) -> str:
     return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
 
 
+def log_usage(usage) -> None:
+    """Adds one call's token counts to the usage log, which the dashboard turns into a cost.
+    Holds no email text. A failed write never stops an email."""
+    if usage is None:
+        return
+    line = {
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "model": MODEL,
+        "input": usage.prompt_token_count or 0,  # Includes the cached tokens
+        "cached": usage.cached_content_token_count or 0,
+        "output": (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
+    }
+    try:
+        USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(USAGE_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+    except OSError as error:
+        print(f"Could not write the usage log: {error}")
+
+
 def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel]) -> BaseModel:
     """Calls Gemini with the agent's prompt file and checks the reply against its schema."""
     from google.genai import types
@@ -122,6 +144,7 @@ def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel])
             response_schema=schema,
         ),
     )
+    log_usage(response.usage_metadata)  # Before the check below: a bad reply still costs money
     return schema.model_validate_json(response.text)
 
 
