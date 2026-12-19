@@ -4,6 +4,8 @@ Runs as its own app, so buyers never reach the admin screen in app.py:
     python -m streamlit run homes_page.py --server.port 8502
 Example link: http://localhost:8502/?ids=PROP-101,PROP-105,PROP-103
 """
+import os
+
 import streamlit as st
 from dotenv import load_dotenv
 
@@ -30,7 +32,12 @@ except Exception as error:
     print(f"Could not load the listings: {sheets_store.describe_error(error)}")
     st.error(f"This page is not working right now. Please call us on {CONTACT_PHONE}.")
     st.stop()
-homes = homes_from_ids(st.query_params.get("ids", ""), listings)
+ids = st.query_params.get("ids", "")
+if not ids and os.environ.get("DEMO_MODE", "").lower() in ("1", "true", "yes"):
+    # A demo visitor opened the page without an email link, so show an example
+    ids = "PROP-101,PROP-105,PROP-103"
+    st.info("**Example page.** Buyers open this page from a link in their email, and see the homes matched to them.")
+homes = homes_from_ids(ids, listings)
 
 if homes:
     show_homes_side_by_side(homes)
