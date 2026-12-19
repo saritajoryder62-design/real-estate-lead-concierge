@@ -16,7 +16,7 @@ LISTINGS = load_json(BASE_DIR / "listings.json")
 
 class FakeTab:
     def __init__(self, title):
-        self.title, self.rows = title, []
+        self.title, self.rows, self.col_count = title, [], 20
 
     def row_values(self, n):
         return self.rows[n - 1] if len(self.rows) >= n else []
@@ -47,6 +47,9 @@ class FakeTab:
         assert value_input_option == "RAW"
         grid = a1_range_to_grid_range(range_name)
         self.rows[grid["startRowIndex"]][grid["startColumnIndex"]:grid["endColumnIndex"]] = values[0]
+
+    def add_cols(self, count):
+        self.col_count += count
 
     def freeze(self, rows):
         pass
@@ -114,6 +117,18 @@ class SheetsStoreTest(unittest.TestCase):
         with self.assertRaisesRegex(StoreError, "already handled"):
             self.store.update_approval("run-1", "Approved", "x")
 
+    def test_set_up_adds_the_cost_columns_to_an_older_tab(self):
+        self.add_run(draft_body="Hi")
+        rows = self.store.sheet.tabs["Agent_Runs"].rows
+        rows[:] = [row[:20] for row in rows]  # As made before the cost columns
+        store = SheetsStore(self.store.sheet)
+        with self.assertRaisesRegex(StoreError, "python sheets_store.py"):
+            store.read_runs()
+        store.set_up(LISTINGS)
+        self.assertEqual(rows[0], RUN_COLUMNS)
+        self.assertEqual(store.sheet.tabs["Agent_Runs"].col_count, len(RUN_COLUMNS))
+        self.assertEqual(store.read_runs()[0]["draft_body"], "Hi")
+
     def test_moved_columns_are_refused(self):
         store = SheetsStore(self.store.sheet)
         self.store.sheet.tabs["Agent_Runs"].rows[0] = RUN_COLUMNS[::-1]
@@ -153,6 +168,8 @@ class QueueOnPageTest(unittest.TestCase):
         self.run_lead("Omar")
         run = self.store.read_runs()[0]
         self.assertEqual((run["approval_status"], run["guardrail_status"]), ("Pending", "Needs Human Review"))
+        self.assertEqual((run["total_tokens"], run["cost_usd"]), ("0", "0"))
+        self.assertGreater(float(run["run_seconds"]), 0)
         self.assertTrue(self.button("Approve reply").disabled)
         self.reply().set_value(self.reply().value.replace("$657,000", "$675,000")).run()
         self.assertFalse(self.button("Approve reply").disabled)

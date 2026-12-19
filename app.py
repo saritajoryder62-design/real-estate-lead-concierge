@@ -291,10 +291,10 @@ if run_btn:
         stats["drafted"] += 1
         stats["passed"] += not out["fact_problems"]
     if STORE:
-        models_used = {"all": "demo replies"} if DEMO_MODE else ask.models_used
+        usage = ({"all": "demo replies"}, 0, 0) if DEMO_MODE else (ask.models_used, ask.total_tokens, ask.cost_usd)
         try:
             result["run_id"] = STORE.append_run(
-                sheets_store.build_run(lead, out, result.get("body", ""), data_class, models_used))
+                sheets_store.build_run(lead, out, result.get("body", ""), data_class, *usage, elapsed))
         except Exception as error:
             result["log_error"] = sheets_store.describe_error(error)
     st.session_state.result = result

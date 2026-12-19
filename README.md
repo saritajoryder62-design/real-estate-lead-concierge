@@ -128,6 +128,8 @@ Models are listed in `model_router.py`. Sorting, triage, matching and guardrails
 
 **Privacy rule:** Google can review prompts sent to free Gemini keys. Real emails therefore skip free models, and OpenRouter is told to use only providers that do not collect data. If no private model is set up, the run stops.
 
+**Cost:** each run logs its tokens, cost and time. OpenRouter reports its real cost. Gemini cost is an estimate at the paid price, even on a free key, and local models cost 0. The cost is blank if a Gemini model has no price in `GEMINI_PRICES`.
+
 ### Store listings and runs in Google Sheets
 1. In Google Cloud, create a project and turn on the **Google Sheets API**.
 2. Create a service account, then create a JSON key for it. Save the key in this folder as `service_account.json` (it is git-ignored).
@@ -141,6 +143,8 @@ Models are listed in `model_router.py`. Sorting, triage, matching and guardrails
    ```bash
    python sheets_store.py
    ```
+
+Run this command again after an update. It adds any new columns and keeps your rows.
 
 The admin page then shows the approval queue. In the `Properties` tab, separate highlights with `;`. Do not move or rename columns.
 

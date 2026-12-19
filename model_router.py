@@ -34,6 +34,12 @@ TIERS = {
     ],
 }
 
+# US dollars per 1 million tokens (input, output), from https://ai.google.dev/gemini-api/docs/pricing
+# Only Gemini needs this. OpenRouter reports the real cost of each call, and Ollama is free.
+GEMINI_PRICES = {
+    "gemini-3.1-flash-lite": (0.25, 1.50),
+}
+
 # Which tier each agent uses. To override one agent, set the variable named here in .env,
 # for example MODELS_TRIAGE=openrouter:qwen/qwen3.8-flash,gemini:gemini-3.1-flash-lite
 AGENT_TIERS = {
@@ -125,8 +131,18 @@ def openai_style_client(provider: str) -> OpenAI:
     return OpenAI(api_key="ollama", base_url=f"{base}/v1", timeout=180, max_retries=0)
 
 
+def gemini_cost(model: str, usage) -> float | None:
+    """Estimated cost at the paid price. None if the model has no price in GEMINI_PRICES.
+    Cached tokens count at full price, so the estimate is never too low."""
+    if usage is None or model not in GEMINI_PRICES:
+        return None
+    input_price, output_price = GEMINI_PRICES[model]
+    output = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+    return ((usage.prompt_token_count or 0) * input_price + output * output_price) / 1_000_000
+
+
 def ask_openai_style(provider: str, model: str, prompt_file: str, payload: dict,
-                     schema: type[BaseModel], data_class: str) -> BaseModel:
+                     schema: type[BaseModel], data_class: str, on_cost) -> BaseModel:
     if provider == "openrouter":
         rules = {"require_parameters": True}
         if data_class == REAL:
@@ -151,22 +167,31 @@ def ask_openai_style(provider: str, model: str, prompt_file: str, payload: dict,
             candidates_token_count=usage.completion_tokens,
             thoughts_token_count=0,  # Already counted in completion_tokens
         ), f"{provider}:{model}")
+        cost = 0 if provider == "ollama" else getattr(usage, "cost", None)
+        on_cost(usage.prompt_tokens + usage.completion_tokens, cost)
+    else:
+        on_cost(0, None)
     if not response.choices:
         raise OpenAIError("The reply was empty.")
     return schema.model_validate_json(response.choices[0].message.content or "")
 
 
 def ask_model(spec: str, prompt_file: str, payload: dict, schema: type[BaseModel],
-              data_class: str) -> BaseModel:
+              data_class: str, on_cost) -> BaseModel:
+    """on_cost(tokens, dollars) is called once per reply, even if the reply is then rejected."""
     provider, _, model = spec.partition(":")
     if provider == "gemini":
-        return call_agent(gemini_client(), prompt_file, payload, schema, model=model)
-    return ask_openai_style(provider, model, prompt_file, payload, schema, data_class)
+        def on_usage(usage):
+            on_cost(((usage.total_token_count if usage else 0) or 0), gemini_cost(model, usage))
+        return call_agent(gemini_client(), prompt_file, payload, schema, model=model, on_usage=on_usage)
+    return ask_openai_style(provider, model, prompt_file, payload, schema, data_class, on_cost)
 
 
 class Router:
     """One per email. Call it like ask(prompt_file, payload, schema).
-    models_used records which model answered for each agent."""
+    models_used records which model answered for each agent.
+    total_tokens and cost_usd add up every reply, including rejected ones and rewrites.
+    cost_usd is None if any reply had no known price, so a partial total is never shown."""
 
     def __init__(self, data_class: str = REAL, on_step=lambda text: None):
         if data_class not in (SYNTHETIC, REAL):
@@ -174,6 +199,15 @@ class Router:
         self.data_class = data_class
         self.on_step = on_step
         self.models_used: dict[str, str] = {}
+        self.total_tokens = 0
+        self.cost_usd: float | None = 0.0
+
+    def add_cost(self, tokens: int, dollars: float | None) -> None:
+        self.total_tokens += tokens
+        if dollars is None or self.cost_usd is None:
+            self.cost_usd = None
+        else:
+            self.cost_usd = round(self.cost_usd + dollars, 6)
 
     def __call__(self, prompt_file: str, payload: dict, schema: type[BaseModel]) -> BaseModel:
         ready = [m for m in models_for(prompt_file) if is_configured(m)]
@@ -188,7 +222,7 @@ class Router:
         failures = []
         for spec in allowed:
             try:
-                reply = ask_model(spec, prompt_file, payload, schema, self.data_class)
+                reply = ask_model(spec, prompt_file, payload, schema, self.data_class, self.add_cost)
             except Exception as error:  # Each provider has its own error types, so catch them all
                 # Type and code only: the full error can repeat the client's email
                 code = getattr(error, "status_code", None) or getattr(error, "code", None)

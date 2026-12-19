@@ -8,7 +8,8 @@ from run_pipeline import DraftOutput, Match, check_facts, homes_link
 from sheets_store import APPROVED, EDITED, PENDING, REJECTED
 
 TABLE_COLUMNS = ["created_at", "approval_status", "client_name", "email_type", "priority",
-                 "matched_property_ids", "guardrail_status", "guardrail_notes", "data_class", "models_used"]
+                 "matched_property_ids", "guardrail_status", "guardrail_notes", "data_class", "models_used",
+                 "total_tokens", "cost_usd", "run_seconds"]
 
 
 def check_run(run: dict, body: str, listings: list) -> list[str]:

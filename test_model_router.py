@@ -96,9 +96,38 @@ class RouterTest(unittest.TestCase):
             return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=message)])
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         with patch("model_router.openai_style_client", return_value=client):
-            reply = model_router.ask_model("openrouter:a/b", GUARD, {}, QAOutput, REAL)
+            reply = model_router.ask_model("openrouter:a/b", GUARD, {}, QAOutput, REAL, lambda *cost: None)
         self.assertEqual(reply, QA)
         self.assertEqual(sent["extra_body"]["provider"]["data_collection"], "deny")
+
+    def test_cost_counts_rejected_replies_and_uses_openrouter_price(self):
+        os.environ.update(OPENROUTER_API_KEY="x", MODELS_GUARDRAILS="openrouter:a/b,openrouter:c/d")
+        replies = iter(["not json", QA.model_dump_json()])
+
+        def create(**kwargs):
+            usage = SimpleNamespace(prompt_tokens=100, completion_tokens=20, prompt_tokens_details=None, cost=0.001)
+            message = SimpleNamespace(content=next(replies))
+            return SimpleNamespace(usage=usage, choices=[SimpleNamespace(message=message)])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        router = Router(REAL)
+        with patch("model_router.openai_style_client", return_value=client), patch("model_router.log_usage"):
+            router(GUARD, {}, QAOutput)
+        self.assertEqual((router.total_tokens, router.cost_usd), (240, 0.002))
+
+    def test_gemini_cost_and_unknown_price(self):
+        usage = SimpleNamespace(prompt_token_count=1_000_000, candidates_token_count=500_000,
+                                thoughts_token_count=500_000, cached_content_token_count=0,
+                                total_token_count=2_000_000)
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(
+            usage_metadata=usage, text=QA.model_dump_json())))
+        os.environ["GEMINI_API_KEY"] = "x"
+        router = Router(SYNTHETIC)
+        with patch("model_router.gemini_client", return_value=client), patch("run_pipeline.log_usage"):
+            router(GUARD, {}, QAOutput)
+            self.assertEqual((router.total_tokens, router.cost_usd), (2_000_000, 1.75))
+            os.environ["MODELS_GUARDRAILS"] = "gemini:some-new-model"
+            router(GUARD, {}, QAOutput)
+        self.assertIsNone(router.cost_usd)  # Not $1.75: part of the cost is unknown
 
     def test_schema_is_closed_at_every_level(self):
         schema = strict_schema(MatcherOutput)

@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
@@ -131,8 +132,9 @@ def log_usage(usage, model: str = MODEL) -> None:
 
 
 def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel],
-               model: str = MODEL) -> BaseModel:
-    """Calls Gemini with the agent's prompt file and checks the reply against its schema."""
+               model: str = MODEL, on_usage=None) -> BaseModel:
+    """Calls Gemini with the agent's prompt file and checks the reply against its schema.
+    on_usage, if given, gets the call's token counts."""
     from google.genai import types
 
     response = client.models.generate_content(
@@ -145,6 +147,8 @@ def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel],
         ),
     )
     log_usage(response.usage_metadata, model)  # Before the check below: a bad reply still costs money
+    if on_usage:
+        on_usage(response.usage_metadata)
     return schema.model_validate_json(response.text)
 
 
@@ -427,10 +431,12 @@ def main():
     data_class = SYNTHETIC if not args or "--synthetic" in sys.argv else REAL
     lead = load_json(Path(args[0]) if args else BASE_DIR / "sample_lead.json")
     ask = Router(data_class, on_step=print)
+    start = time.time()
     try:
         store = sheets_store.SheetsStore.from_env() if sheets_store.is_configured() else None
         listings = store.read_properties() if store else load_json(BASE_DIR / "listings.json")
         out = handle_email(lead, listings, ask)
+        run_seconds = round(time.time() - start, 1)
     except (NoModelError, sheets_store.StoreError) as error:
         raise SystemExit(str(error))
     sorted_email = out["sorted"]
@@ -476,7 +482,8 @@ def main():
     saved_to = save_result(result)
     if store:
         body = final_email["body"] if final_email else ""
-        store.append_run(sheets_store.build_run(lead, out, body, data_class, ask.models_used))
+        store.append_run(sheets_store.build_run(lead, out, body, data_class, ask.models_used,
+                                                ask.total_tokens, ask.cost_usd, run_seconds))
     label = {"Approved": "✅ APPROVED", "Left Alone": "💤 LEFT ALONE"}.get(status, "🚩 NEEDS HUMAN REVIEW")
     print(f"\n{label} (saved to {saved_to.relative_to(BASE_DIR)}):")
     print(json.dumps(result, indent=2))

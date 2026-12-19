@@ -21,7 +21,7 @@ PROPERTY_COLUMNS = ["id", "url", "address", "neighborhood", "price", "bedrooms",
 RUN_COLUMNS = ["run_id", "created_at", "lead_id", "client_name", "client_email", "inquiry", "data_class",
                "email_type", "priority", "max_budget", "min_bedrooms", "matched_property_ids",
                "guardrail_status", "guardrail_notes", "draft_subject", "draft_body", "final_body",
-               "approval_status", "reviewed_at", "models_used"]
+               "approval_status", "reviewed_at", "models_used", "total_tokens", "cost_usd", "run_seconds"]
 TABS = {"Properties": PROPERTY_COLUMNS, "Agent_Runs": RUN_COLUMNS}
 
 PENDING, APPROVED, EDITED, REJECTED, NO_DRAFT = "Pending", "Approved", "Edited", "Rejected", "No Draft"
@@ -66,8 +66,10 @@ def to_property(record: dict, row: int) -> dict:
     return home
 
 
-def build_run(lead: dict, out: dict, body: str, data_class: str, models_used: dict) -> dict:
-    """One Agent_Runs row from a finished run. body is the full email the person will review."""
+def build_run(lead: dict, out: dict, body: str, data_class: str, models_used: dict,
+              total_tokens: int, cost_usd: float | None, run_seconds: float) -> dict:
+    """One Agent_Runs row from a finished run. body is the full email the person will review.
+    A cost of None (price not known) is left blank in the sheet."""
     triage, qa, draft = out.get("triage"), out.get("qa"), out.get("draft")
     problems = out.get("fact_problems", [])
     if draft is None:
@@ -97,6 +99,9 @@ def build_run(lead: dict, out: dict, body: str, data_class: str, models_used: di
         "approval_status": PENDING if draft else NO_DRAFT,
         "reviewed_at": "",
         "models_used": json.dumps(models_used),
+        "total_tokens": total_tokens,
+        "cost_usd": cost_usd,
+        "run_seconds": run_seconds,
     }
 
 
@@ -135,7 +140,8 @@ class SheetsStore:
             except gspread.WorksheetNotFound:
                 raise StoreError(f"The {name} tab is missing. Run: python sheets_store.py") from None
             if tab.row_values(1) != TABS[name]:
-                raise StoreError(f"The {name} tab must have these columns, in this order: "
+                raise StoreError(f"The {name} tab has the wrong columns. If columns are only missing from the "
+                                 "end, run: python sheets_store.py. It needs, in this order: "
                                  + ", ".join(TABS[name]))
             self._tabs[name] = tab
         return self._tabs[name]
@@ -174,19 +180,33 @@ class SheetsStore:
         tab.update([[final_body, status, now()]], f"{start}:{end}", value_input_option="RAW")
 
     def set_up(self, listings: list[dict]) -> None:
-        """Creates missing tabs, and fills Properties if it has no homes. Never overwrites rows."""
+        """Creates missing tabs, adds columns missing from the end of a tab, and fills Properties
+        if it has no homes. Never overwrites rows."""
         existing = {tab.title for tab in self.sheet.worksheets()}
         for name, columns in TABS.items():
             if name not in existing:
                 new = self.sheet.add_worksheet(name, rows=200, cols=len(columns))
                 new.append_row(columns, value_input_option="RAW")
                 new.freeze(rows=1)
+            else:
+                self._add_missing_columns(self.sheet.worksheet(name), columns)
         properties = self.tab("Properties")
         self.tab("Agent_Runs")
         if len(properties.get_all_values()) < 2:
             properties.append_rows(
                 [[("; ".join(h[c]) if c == "highlights" else h[c]) for c in PROPERTY_COLUMNS] for h in listings],
                 value_input_option="RAW", table_range="A1")
+
+
+    def _add_missing_columns(self, tab, columns: list[str]) -> None:
+        """Upgrades a tab made by an older version. Any other difference is left for tab() to report."""
+        headers = tab.row_values(1)
+        if not headers or headers == columns or headers != columns[:len(headers)]:
+            return
+        if tab.col_count < len(columns):
+            tab.add_cols(len(columns) - tab.col_count)
+        start, end = (gspread.utils.rowcol_to_a1(1, c) for c in (len(headers) + 1, len(columns)))
+        tab.update([columns[len(headers):]], f"{start}:{end}", value_input_option="RAW")
 
 
 def main():
