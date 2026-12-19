@@ -9,7 +9,8 @@ from gspread.utils import a1_range_to_grid_range
 from streamlit.testing.v1 import AppTest
 
 from run_pipeline import BASE_DIR, load_json
-from sheets_store import RUN_COLUMNS, SheetsStore, StoreError
+from approval_queue import cost_summary
+from sheets_store import RUN_COLUMNS, SheetsStore, StoreError, to_nzd
 
 LISTINGS = load_json(BASE_DIR / "listings.json")
 
@@ -136,6 +137,23 @@ class SheetsStoreTest(unittest.TestCase):
             store.read_runs()
 
 
+class CostTest(unittest.TestCase):
+    def test_cost_in_nzd(self):
+        with patch.dict(os.environ, {"USD_TO_NZD": ""}):
+            self.assertEqual(to_nzd(0.002018), 0.0038)
+            self.assertIsNone(to_nzd(None))
+        with patch.dict(os.environ, {"USD_TO_NZD": "2"}):
+            self.assertEqual(to_nzd(0.002018), 0.004)
+        with patch.dict(os.environ, {"USD_TO_NZD": "two"}), self.assertRaises(StoreError):
+            to_nzd(1)
+
+    def test_summary_skips_demo_and_unknown_costs(self):
+        runs = [{"cost_nzd": "0.0038", "models_used": "gemini"}, {"cost_nzd": "0.0042", "models_used": "gemini"},
+                {"cost_nzd": "", "models_used": "gemini"}, {"cost_nzd": "0.0", "models_used": "demo replies"}]
+        self.assertIn("NZ$4.00 per 1,000 emails (average of 2 emails)", cost_summary(runs))
+        self.assertIsNone(cost_summary(runs[2:]))
+
+
 class QueueOnPageTest(unittest.TestCase):
     """The admin page in demo mode, with a fake sheet behind it."""
 
@@ -168,7 +186,7 @@ class QueueOnPageTest(unittest.TestCase):
         self.run_lead("Omar")
         run = self.store.read_runs()[0]
         self.assertEqual((run["approval_status"], run["guardrail_status"]), ("Pending", "Needs Human Review"))
-        self.assertEqual((run["total_tokens"], run["cost_usd"]), ("0", "0"))
+        self.assertEqual((run["total_tokens"], run["cost_nzd"]), ("0", "0.0"))
         self.assertGreater(float(run["run_seconds"]), 0)
         self.assertTrue(self.button("Approve reply").disabled)
         self.reply().set_value(self.reply().value.replace("$657,000", "$675,000")).run()

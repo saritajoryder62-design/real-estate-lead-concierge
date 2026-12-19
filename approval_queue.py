@@ -9,7 +9,7 @@ from sheets_store import APPROVED, EDITED, PENDING, REJECTED
 
 TABLE_COLUMNS = ["created_at", "approval_status", "client_name", "email_type", "priority",
                  "matched_property_ids", "guardrail_status", "guardrail_notes", "data_class", "models_used",
-                 "total_tokens", "cost_usd", "run_seconds"]
+                 "total_tokens", "cost_nzd", "run_seconds"]
 
 
 def check_run(run: dict, body: str, listings: list) -> list[str]:
@@ -30,6 +30,16 @@ def status_for(body: str, draft_body: str) -> str:
     return APPROVED if body.strip() == draft_body.strip() else EDITED
 
 
+def cost_summary(runs: list[dict]) -> str | None:
+    """The average AI cost in plain words. Skips demo runs and runs with no known cost."""
+    costs = [float(r["cost_nzd"]) for r in runs if r["cost_nzd"] and "demo replies" not in r["models_used"]]
+    if not costs:
+        return None
+    average = sum(costs) / len(costs)
+    emails = "1 email" if len(costs) == 1 else f"{len(costs)} emails"
+    return f"Estimated AI cost: about NZ${average * 1000:,.2f} per 1,000 emails (average of {emails})"
+
+
 def show_queue(store, listings: list) -> None:
     title, link = st.columns([3, 1])
     title.subheader("🗂️ Approval Queue")
@@ -39,7 +49,13 @@ def show_queue(store, listings: list) -> None:
     if not runs:
         st.caption("No runs logged yet.")
         return
-    st.dataframe(pd.DataFrame(runs)[TABLE_COLUMNS], hide_index=True, width="stretch")
+    summary = cost_summary(runs)
+    if summary:
+        st.text(summary)
+    table = pd.DataFrame(runs)[TABLE_COLUMNS]
+    table["cost_nzd"] = pd.to_numeric(table["cost_nzd"], errors="coerce")
+    st.dataframe(table, hide_index=True, width="stretch", column_config={
+        "cost_nzd": st.column_config.NumberColumn("AI cost (NZD)", format="$%.4f")})
 
     pending = {r["run_id"]: r for r in runs if r["approval_status"] == PENDING}
     if not pending:

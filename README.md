@@ -128,7 +128,7 @@ Models are listed in `model_router.py`. Sorting, triage, matching and guardrails
 
 **Privacy rule:** Google can review prompts sent to free Gemini keys. Real emails therefore skip free models, and OpenRouter is told to use only providers that do not collect data. If no private model is set up, the run stops.
 
-**Cost:** each run logs its tokens, cost and time. OpenRouter reports its real cost. Gemini cost is an estimate at the paid price, even on a free key, and local models cost 0. The cost is blank if a Gemini model has no price in `GEMINI_PRICES`.
+**Cost:** each run logs its tokens, cost in NZ dollars and time. Prices are in US dollars, so set `USD_TO_NZD` in `.env` to change the exchange rate (default 1.87). OpenRouter reports its real cost. Gemini cost is an estimate at the paid price, even on a free key, and local models cost 0. The cost is blank if a Gemini model has no price in `GEMINI_PRICES`.
 
 ### Store listings and runs in Google Sheets
 1. In Google Cloud, create a project and turn on the **Google Sheets API**.

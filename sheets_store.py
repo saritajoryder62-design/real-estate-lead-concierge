@@ -21,10 +21,12 @@ PROPERTY_COLUMNS = ["id", "url", "address", "neighborhood", "price", "bedrooms",
 RUN_COLUMNS = ["run_id", "created_at", "lead_id", "client_name", "client_email", "inquiry", "data_class",
                "email_type", "priority", "max_budget", "min_bedrooms", "matched_property_ids",
                "guardrail_status", "guardrail_notes", "draft_subject", "draft_body", "final_body",
-               "approval_status", "reviewed_at", "models_used", "total_tokens", "cost_usd", "run_seconds"]
+               "approval_status", "reviewed_at", "models_used", "total_tokens", "cost_nzd", "run_seconds"]
 TABS = {"Properties": PROPERTY_COLUMNS, "Agent_Runs": RUN_COLUMNS}
 
 PENDING, APPROVED, EDITED, REJECTED, NO_DRAFT = "Pending", "Approved", "Edited", "Rejected", "No Draft"
+# AI companies charge in US dollars. Set USD_TO_NZD in .env to use a newer rate.
+DEFAULT_USD_TO_NZD = 1.87  # December 2026
 MAX_CELL = 49_000  # Google allows 50,000 characters in a cell
 # Sheets access only. The account sees only the files shared with it.
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -45,6 +47,17 @@ def is_configured() -> bool:
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def to_nzd(usd: float | None) -> float | None:
+    """Four decimals, because one email costs less than a cent."""
+    if usd is None:
+        return None
+    try:
+        rate = float(os.environ.get("USD_TO_NZD") or DEFAULT_USD_TO_NZD)
+    except ValueError:
+        raise StoreError("USD_TO_NZD must be a number, such as 1.87.") from None
+    return round(usd * rate, 4)
 
 
 def parse_number(value, row: int, column: str):
@@ -100,7 +113,7 @@ def build_run(lead: dict, out: dict, body: str, data_class: str, models_used: di
         "reviewed_at": "",
         "models_used": json.dumps(models_used),
         "total_tokens": total_tokens,
-        "cost_usd": cost_usd,
+        "cost_nzd": to_nzd(cost_usd),
         "run_seconds": run_seconds,
     }
 
