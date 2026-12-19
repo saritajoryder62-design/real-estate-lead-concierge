@@ -5,14 +5,31 @@ Runs as its own app, so buyers never reach the admin screen in app.py:
 Example link: http://localhost:8502/?ids=PROP-101,PROP-105,PROP-103
 """
 import streamlit as st
+from dotenv import load_dotenv
 
+import sheets_store
 from home_card import show_homes_side_by_side
 from run_pipeline import BASE_DIR, CONTACT_PHONE, homes_from_ids, load_json
 
 st.set_page_config(page_title="Your matched homes", page_icon="🏡", layout="wide")
 st.title("🏡 Your matched homes")
 
-listings = load_json(BASE_DIR / "listings.json")
+load_dotenv(BASE_DIR / ".env")
+
+
+@st.cache_data(ttl=60)
+def get_listings():
+    if sheets_store.is_configured():
+        return sheets_store.SheetsStore.from_env().read_properties()
+    return load_json(BASE_DIR / "listings.json")
+
+
+try:
+    listings = get_listings()
+except Exception as error:
+    print(f"Could not load the listings: {sheets_store.describe_error(error)}")
+    st.error(f"This page is not working right now. Please call us on {CONTACT_PHONE}.")
+    st.stop()
 homes = homes_from_ids(st.query_params.get("ids", ""), listings)
 
 if homes:

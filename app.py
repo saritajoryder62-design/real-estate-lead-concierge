@@ -1,14 +1,17 @@
+import hmac
 import os
 import time
-from functools import partial
 
 import streamlit as st
 from dotenv import load_dotenv
 
+import sheets_store
+from approval_queue import show_queue, status_for
 from home_card import show_home, show_homes_side_by_side
+from model_router import REAL, SYNTHETIC, NoModelError, Router, any_provider
 from run_pipeline import (
     AVAILABLE_SLOTS, BASE_DIR, DraftOutput, add_homes_link, add_sign_off,
-    call_agent, check_facts, handle_email, homes_link, load_json,
+    check_facts, handle_email, homes_link, load_json,
 )
 
 st.set_page_config(page_title="Real Estate Lead Concierge", page_icon="🏡", layout="wide")
@@ -22,15 +25,45 @@ div[role="radiogroup"] label { align-items: flex-start; }
 """, unsafe_allow_html=True)
 
 # Demo mode uses saved sample replies, so it needs no API key and costs nothing.
-# It is on when DEMO_MODE=1, or when there is no Gemini key to use.
+# It is on when DEMO_MODE=1, or when no AI provider is set up.
 load_dotenv(BASE_DIR / ".env")
-HAS_KEY = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
-DEMO_MODE = os.environ.get("DEMO_MODE", "").lower() in ("1", "true", "yes") or not HAS_KEY
+DEMO_MODE = os.environ.get("DEMO_MODE", "").lower() in ("1", "true", "yes") or not any_provider()
+
+# Client emails are on this page, so it must not open without a password once it is online.
+PASSWORD = os.environ.get("ADMIN_PASSWORD")
+ONLINE = bool(os.environ.get("RENDER") or os.environ.get("RAILWAY_ENVIRONMENT_NAME"))
+if ONLINE and not PASSWORD:
+    st.error("Set ADMIN_PASSWORD on the host to open this page.")
+    st.stop()
+if PASSWORD and not st.session_state.get("signed_in"):
+    typed = st.text_input("Password", type="password")
+    if not hmac.compare_digest(typed.encode(), PASSWORD.encode()):
+        if typed:
+            st.error("Wrong password.")
+        st.stop()
+    st.session_state.signed_in = True
+    st.rerun()
+
 PLANTED_MISTAKES = {
     "LEAD-004": "the wrong price in the first draft, and the rewrite that fixes it, are both scripted.",
     "LEAD-009": "the wrong price, which the AI repeats in every rewrite, is scripted.",
 }
-LISTINGS = load_json(BASE_DIR / "listings.json")
+
+@st.cache_resource
+def get_store():
+    return sheets_store.SheetsStore.from_env()
+
+@st.cache_data(ttl=60)
+def sheet_listings():
+    return get_store().read_properties()
+
+# The saved demo replies only fit the homes in listings.json
+try:
+    STORE = get_store() if sheets_store.is_configured() else None
+    LISTINGS = sheet_listings() if STORE and not DEMO_MODE else load_json(BASE_DIR / "listings.json")
+except Exception as error:
+    st.error(f"Could not open the Google Sheet. {sheets_store.describe_error(error)}")
+    st.stop()
 
 if DEMO_MODE:
     st.info(
@@ -39,15 +72,10 @@ if DEMO_MODE:
         "Priya Patel's is fixed by a rewrite, and Omar Haddad's needs you to fix it."
     )
 
-@st.cache_resource
-def get_client():
-    from google import genai
-    return genai.Client()
-
-def get_ask(lead_id: str):
-    """Returns the function that gets each agent's reply: saved in demo mode, Gemini otherwise."""
+def get_ask(lead_id: str, data_class: str):
+    """Returns the function that gets each agent's reply: saved in demo mode, live AI otherwise."""
     if not DEMO_MODE:
-        return partial(call_agent, get_client())
+        return Router(data_class, on_step=st.text)
     replies = load_json(BASE_DIR / "demo_replies.json")[lead_id]
 
     times_asked = {}
@@ -226,6 +254,8 @@ with st.sidebar:
         st.caption("Needs live AI, so it is off in demo mode.")
     custom_name = st.text_input("Name", value="", disabled=DEMO_MODE)
     custom_msg = st.text_area("Message", value="", disabled=DEMO_MODE, placeholder="e.g. Pre-approved for $550k, 3 beds in Oakridge...")
+    custom_is_test = st.checkbox("This is made-up test data", disabled=DEMO_MODE,
+                                 help="Leave this off for a real client. Real emails only go to private models.")
     run_btn = st.button("🚀 Run Concierge Pipeline", type="primary", use_container_width=True)
 
 if run_btn:
@@ -234,8 +264,15 @@ if run_btn:
         {"lead_id": "LEAD-CUSTOM", "name": custom_name or "Guest", "email": "guest@example.com", "message": custom_msg}
         if custom_msg.strip() else selected_lead
     )
+    data_class = SYNTHETIC if lead is selected_lead or custom_is_test else REAL
+    ask = get_ask(lead["lead_id"], data_class)
     with st.status("Reading the email...", expanded=True) as status:
-        out = handle_email(lead, LISTINGS, get_ask(lead["lead_id"]), on_step=st.text)
+        try:
+            out = handle_email(lead, LISTINGS, ask, on_step=st.text)
+        except NoModelError as error:
+            status.update(label="Stopped", state="error")
+            st.error(str(error))
+            st.stop()
         elapsed = round(time.time() - t0, 1)
         status.update(label="Pipeline complete", state="complete")
 
@@ -253,11 +290,20 @@ if run_btn:
         result["body"] = add_sign_off(body)
         stats["drafted"] += 1
         stats["passed"] += not out["fact_problems"]
+    if STORE:
+        models_used = {"all": "demo replies"} if DEMO_MODE else ask.models_used
+        try:
+            result["run_id"] = STORE.append_run(
+                sheets_store.build_run(lead, out, result.get("body", ""), data_class, models_used))
+        except Exception as error:
+            result["log_error"] = sheets_store.describe_error(error)
     st.session_state.result = result
 
 # --- 3. VIEWING CALENDAR + DRAFTED EMAIL ---
 if st.session_state.result:
     res = st.session_state.result
+    if "log_error" in res:
+        st.warning(f"This run was not saved to the Google Sheet. {res['log_error']}")
     col_in, col_ai = st.columns([2, 1])
     with col_in:
         st.subheader("📨 Client's Email")
@@ -327,6 +373,12 @@ if st.session_state.result and "draft" in st.session_state.result:
         if st.button("🔍 View full email"):
             show_full_email(res["lead"]["email"], subject, body)
         if st.button("✅ Approve & Send (simulated)", type="primary", disabled=bool(problems)):
+            if "run_id" in res:
+                try:
+                    STORE.update_approval(res["run_id"], status_for(body, res["body"]), body)
+                except Exception as error:
+                    st.error(f"Not approved: the Google Sheet was not updated. {sheets_store.describe_error(error)}")
+                    st.stop()
             st.session_state.sent_ids.add(res["lead"]["lead_id"])
             st.toast("Approved. Simulated only: no email was sent.", icon="✉️")
             st.rerun()
@@ -349,6 +401,14 @@ if st.session_state.result and "draft" in st.session_state.result:
             show_home(n, homes[n - 1])
         if len(homes) > 1 and res["route"] == "buyer":
             st.link_button("🔗 Open buyer's page", homes_link([h["id"] for h in homes]))
+
+# --- 5. APPROVAL QUEUE: every logged run, from the Google Sheet ---
+if STORE:
+    st.divider()
+    try:
+        show_queue(STORE, LISTINGS)
+    except Exception as error:
+        st.error(f"Approval queue problem. {sheets_store.describe_error(error)}")
 
 # --- Fill in the top row: real counts from this session only ---
 stats = st.session_state.stats
