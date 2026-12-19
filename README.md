@@ -102,7 +102,7 @@ Demo mode turns on by itself when no AI provider is set up. To force it on, set 
 python -m streamlit run app.py
 python -m streamlit run homes_page.py --server.port 8502
 ```
-Run each line in its own terminal. The second one is the buyer page that the "View all" link opens. Once it is online, set `HOMES_PAGE_URL` to its address.
+Run each line in its own terminal. The second one is the buyer page that the "View all" link opens. With `DEMO_MODE=1`, it shows three sample homes when opened without a link. Once it is online, set `HOMES_PAGE_URL` to its address.
 
 Emails to try:
 * **Priya Patel:** the AI gets a price wrong, then fixes it.
