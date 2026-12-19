@@ -2,8 +2,8 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -111,14 +111,14 @@ def load_prompt(filename: str) -> str:
     return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
 
 
-def log_usage(usage) -> None:
+def log_usage(usage, model: str = MODEL) -> None:
     """Adds one call's token counts to the usage log, which the dashboard turns into a cost.
     Holds no email text. A failed write never stops an email."""
     if usage is None:
         return
     line = {
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "model": MODEL,
+        "model": model,
         "input": usage.prompt_token_count or 0,  # Includes the cached tokens
         "cached": usage.cached_content_token_count or 0,
         "output": (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
@@ -131,12 +131,14 @@ def log_usage(usage) -> None:
         print(f"Could not write the usage log: {error}")
 
 
-def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel]) -> BaseModel:
-    """Calls Gemini with the agent's prompt file and checks the reply against its schema."""
+def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel],
+               model: str = MODEL, on_usage=None) -> BaseModel:
+    """Calls Gemini with the agent's prompt file and checks the reply against its schema.
+    on_usage, if given, gets the call's token counts."""
     from google.genai import types
 
     response = client.models.generate_content(
-        model=MODEL,
+        model=model,
         contents=json.dumps(payload),
         config=types.GenerateContentConfig(
             system_instruction=load_prompt(prompt_file),
@@ -144,7 +146,9 @@ def call_agent(client, prompt_file: str, payload: dict, schema: type[BaseModel])
             response_schema=schema,
         ),
     )
-    log_usage(response.usage_metadata)  # Before the check below: a bad reply still costs money
+    log_usage(response.usage_metadata, model)  # Before the check below: a bad reply still costs money
+    if on_usage:
+        on_usage(response.usage_metadata)
     return schema.model_validate_json(response.text)
 
 
@@ -415,16 +419,26 @@ def save_result(result: dict) -> Path:
 
 
 def main():
-    lead_path = Path(sys.argv[1]) if len(sys.argv) > 1 else BASE_DIR / "sample_lead.json"
-    lead = load_json(lead_path)
-    listings = load_json(BASE_DIR / "listings.json")
-
     from dotenv import load_dotenv
-    from google import genai
-    load_dotenv(BASE_DIR / ".env")  # Reads GEMINI_API_KEY from .env if it is there
-    client = genai.Client()  # Uses GEMINI_API_KEY from your environment variables
+    load_dotenv(BASE_DIR / ".env")  # Reads the API keys from .env if it is there
 
-    out = handle_email(lead, listings, partial(call_agent, client))
+    # Imported here because these modules import this one
+    import sheets_store
+    from model_router import REAL, SYNTHETIC, NoModelError, Router
+
+    # Your own file counts as a real client's email unless you add --synthetic
+    args = [a for a in sys.argv[1:] if a != "--synthetic"]
+    data_class = SYNTHETIC if not args or "--synthetic" in sys.argv else REAL
+    lead = load_json(Path(args[0]) if args else BASE_DIR / "sample_lead.json")
+    ask = Router(data_class, on_step=print)
+    start = time.time()
+    try:
+        store = sheets_store.SheetsStore.from_env() if sheets_store.is_configured() else None
+        listings = store.read_properties() if store else load_json(BASE_DIR / "listings.json")
+        out = handle_email(lead, listings, ask)
+        run_seconds = round(time.time() - start, 1)
+    except (NoModelError, sheets_store.StoreError) as error:
+        raise SystemExit(str(error))
     sorted_email = out["sorted"]
     if "draft" in out:
         draft, matches = out["draft"], out["matcher"].matches
@@ -466,6 +480,10 @@ def main():
     }
 
     saved_to = save_result(result)
+    if store:
+        body = final_email["body"] if final_email else ""
+        store.append_run(sheets_store.build_run(lead, out, body, data_class, ask.models_used,
+                                                ask.total_tokens, ask.cost_usd, run_seconds))
     label = {"Approved": "✅ APPROVED", "Left Alone": "💤 LEFT ALONE"}.get(status, "🚩 NEEDS HUMAN REVIEW")
     print(f"\n{label} (saved to {saved_to.relative_to(BASE_DIR)}):")
     print(json.dumps(result, indent=2))

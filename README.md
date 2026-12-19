@@ -66,6 +66,9 @@ flowchart TD
 ├── homes_page.py          # Buyer page: all matched homes on one page
 ├── home_card.py           # Home card used by both pages
 ├── run_pipeline.py        # The workflow, the fact check, and a command-line version
+├── model_router.py        # Picks the AI model for each agent, with the privacy rule
+├── sheets_store.py        # Google Sheets: listings and run log
+├── approval_queue.py      # Approval queue on the admin page
 ├── prompts/               # System prompt for each agent
 ├── listings.json          # Mock property inventory (10 listings)
 ├── sample_lead.json       # Sample buyer email for the command line
@@ -110,7 +113,55 @@ The AI replies in demo mode are scripted samples. The fact check is real.
    ```bash
    python run_pipeline.py
    ```
-   To use a different email, pass its file: `python run_pipeline.py my_lead.json`.
+   To use a different email, pass its file: `python run_pipeline.py my_lead.json`. It counts as a real client's email, so it only goes to private models. Add `--synthetic` if you made it up.
+
+### Choose the AI models
+Models are listed in `model_router.py`. Sorting, triage, matching and guardrails use the cheap list. Drafting uses the strong list. If a model fails, the next one is tried.
+
+| Setting in `.env` | What it does |
+|---|---|
+| `GEMINI_API_KEY` | Uses Gemini directly |
+| `GEMINI_PAID_TIER=1` | Says your Gemini key has billing on, so it may see real emails |
+| `OPENROUTER_API_KEY` | Uses OpenRouter. `OPENAI_API_KEY` is never used |
+| `OLLAMA_BASE_URL=http://localhost:11434` | Uses a local model first for the cheap agents |
+| `MODELS_SORTER`, `MODELS_TRIAGE`, `MODELS_MATCHER`, `MODELS_DRAFTING`, `MODELS_GUARDRAILS` | Replaces the model list for one agent |
+
+**Privacy rule:** Google can review prompts sent to free Gemini keys. Real emails therefore skip free models, and OpenRouter is told to use only providers that do not collect data. If no private model is set up, the run stops.
+
+**Cost:** each run logs its tokens, cost in NZ dollars and time. Prices are in US dollars, so set `USD_TO_NZD` in `.env` to change the exchange rate (default 1.87). OpenRouter reports its real cost. Gemini cost is an estimate at the paid price, even on a free key, and local models cost 0. The cost is blank if a Gemini model has no price in `GEMINI_PRICES`.
+
+### Store listings and runs in Google Sheets
+1. In Google Cloud, create a project and turn on the **Google Sheets API**.
+2. Create a service account, then create a JSON key for it. Save the key in this folder as `service_account.json` (it is git-ignored).
+3. Create a blank Google Sheet. Share it with the service account's email as an **Editor**. Keep general access on **Restricted**.
+4. Add to `.env` (the sheet ID is the part of its address between `/d/` and `/edit`):
+   ```text
+   GOOGLE_SHEET_ID=your-sheet-id
+   GOOGLE_SERVICE_ACCOUNT_FILE=service_account.json
+   ```
+5. Create the tabs and copy in the sample listings:
+   ```bash
+   python sheets_store.py
+   ```
+
+Run this command again after an update. It adds any new columns and keeps your rows.
+
+The admin page then shows the approval queue. In the `Properties` tab, separate highlights with `;`. Do not move or rename columns.
+
+---
+
+## ☁️ Deployment
+
+Use a host that keeps a Python process running, such as Render or Railway. Create two services from this repo:
+
+| Service | Start command |
+|---|---|
+| Admin page | `streamlit run app.py --server.port $PORT --server.address 0.0.0.0` |
+| Buyer page | `streamlit run homes_page.py --server.port $PORT --server.address 0.0.0.0` |
+
+* **Both services:** set `GOOGLE_SHEET_ID` and `GOOGLE_SERVICE_ACCOUNT_JSON` (the whole key file, pasted as one value).
+* **Admin page only:** set `ADMIN_PASSWORD`, `HOMES_PAGE_URL`, and the AI settings. On Render and Railway the page stays closed until a password is set.
+* **Disk:** files in `outputs/` can be lost on a restart. The Google Sheet is the lasting record.
 
 ---
 

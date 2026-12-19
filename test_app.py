@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 class DemoModeTest(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, {"DEMO_MODE": "1"})
+        env = patch.dict(os.environ, {"DEMO_MODE": "1", "GOOGLE_SHEET_ID": "", "ADMIN_PASSWORD": ""})
         env.start()
         self.addCleanup(env.stop)
         no_ai = patch("google.genai.Client", side_effect=AssertionError("Demo mode called Gemini"))

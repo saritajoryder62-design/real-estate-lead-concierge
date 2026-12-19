@@ -2,4 +2,6 @@
 __pycache__/
 .env
 .env.*
+service_account*.json
+.streamlit/secrets.toml
 outputs/
