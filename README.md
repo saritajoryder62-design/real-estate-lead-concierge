@@ -1,5 +1,9 @@
 # 🏡 Multi-Agent Real Estate Lead-to-Showing Concierge
 
+**[▶️ Try the live demo](https://bailey-lead-concierge.streamlit.app)**: no login needed. It uses saved sample replies and made-up customers, and the fact check is real. It may take a minute to wake up.
+
+Try **Omar Haddad** to see a wrong price get blocked, or **Dan Brooks** to see a complaint go to a person.
+
 An agentic email workflow for a real estate office, built in Python. Each agent can use **Google Gemini**, **OpenRouter** or a local **Ollama** model. It sorts incoming emails, matches buyers to homes, and drafts replies. Code checks the facts in every draft, the AI fixes its own mistakes, and a person approves before anything goes out. Listings and a log of every run can be kept in **Google Sheets**.
 
 > **This is a portfolio demo.** The clients and listings are made up, and sending and booking are simulated.
